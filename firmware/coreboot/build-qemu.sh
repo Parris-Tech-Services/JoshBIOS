@@ -9,6 +9,13 @@ rm -rf "$work"
 git clone --filter=blob:none https://github.com/coreboot/coreboot.git "$work"
 git -C "$work" checkout --detach "$revision"
 
+# Reuse only source archives; buildgcc verifies its pinned upstream hashes.
+# Never restore a prebuilt cross-compiler or change signature/checksum policy.
+if [[ -n "${COREBOOT_ARCHIVE_CACHE:-}" && -d "$COREBOOT_ARCHIVE_CACHE" ]]; then
+    mkdir -p "$work/util/crossgcc/tarballs"
+    find "$COREBOOT_ARCHIVE_CACHE" -maxdepth 1 -type f -name '*.tar.*' -exec cp -t "$work/util/crossgcc/tarballs" -- {} +
+fi
+
 # GitHub-hosted runners have intermittently failed on ftpmirror.gnu.org's
 # large GCC archive. Use coreboot's own source mirror; buildgcc still verifies
 # every cached archive against the pinned upstream checksum before unpacking.

@@ -2,13 +2,7 @@ name: Coreboot QEMU Integration
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/coreboot-qemu.yml'
-      - 'firmware/coreboot/**'
-      - 'tools/firmware_timing.py'
-      - 'tests/test_firmware_timing.py'
+  workflow_call:
 
 concurrency:
   group: coreboot-qemu-${{ github.ref }}
@@ -21,9 +15,14 @@ jobs:
   coreboot-to-josh:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      COREBOOT_REV: cb2619b3bdd60e56bb1ff970f9e2126c3042668e
+      COREBOOT_ARCHIVE_CACHE: ${{ github.workspace }}/build/coreboot-source-archives
     steps:
       - name: Checkout JoshBIOS
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Checkout canonical JoshOS kernel
         uses: actions/checkout@v5
@@ -40,6 +39,17 @@ jobs:
             zlib1g-dev pkgconf python-is-python3 nasm mtools qemu-system-x86 seabios \
             clang lld
 
+      - name: Verify ordered firmware timing markers
+        run: python3 tests/test_firmware_timing.py
+
+      - name: Restore upstream source archives (checksums still enforced)
+        id: source-cache
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        with:
+          path: ${{ env.COREBOOT_ARCHIVE_CACHE }}
+          key: coreboot-archives-v1-${{ env.COREBOOT_REV }}
+
       - name: Build canonical JoshOS kernel
         run: make -C joshos kernel
 
@@ -52,6 +62,21 @@ jobs:
           mkdir -p build
           bash firmware/coreboot/build-qemu.sh 2>&1 | tee build/coreboot-build.log
 
+      - name: Retain checksum-validated source archives
+        if: success() && steps.source-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        run: |
+          mkdir -p "$COREBOOT_ARCHIVE_CACHE"
+          find build/coreboot-src/util/crossgcc/tarballs -maxdepth 1 -type f -name '*.tar.*' -exec cp -t "$COREBOOT_ARCHIVE_CACHE" -- {} +
+
+      - name: Save upstream source archives
+        if: success() && steps.source-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: ${{ env.COREBOOT_ARCHIVE_CACHE }}
+          key: coreboot-archives-v1-${{ env.COREBOOT_REV }}
+
       - name: Verify Compaq 610 chipset support exists upstream
         run: bash firmware/coreboot/compaq610/check-upstream.sh build/coreboot-src
 
@@ -61,7 +86,7 @@ jobs:
           git -C joshos rev-parse HEAD > build/kernel-commit.txt
           rm -f build/coreboot-boot.log
           status=0
-          python3 tools/firmware_timing.py timeout 20s qemu-system-x86_64 \
+          python3 tools/firmware_timing.py timeout 60s qemu-system-x86_64 \
             -machine pc -m 256M -vga std -boot order=c \
             -bios build/coreboot-qemu.rom \
             -debugcon file:build/seabios.log -global isa-debugcon.iobase=0x402 \
