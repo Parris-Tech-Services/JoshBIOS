@@ -14,6 +14,24 @@ git -C "$work" checkout --detach "$revision"
 # every cached archive against the pinned upstream checksum before unpacking.
 sed -i 's/^USE_COREBOOT_MIRROR=0$/USE_COREBOOT_MIRROR=1/' "$work/util/crossgcc/buildgcc"
 
+# Clang now diagnoses the pinned vboot host tool's uninitialised pointer
+# even when TlclWrite is called with a zero-byte payload. Initialise only
+# that local variable, not the compiler's warning policy or TPM operation.
+git -C "$work" submodule update --init 3rdparty/vboot
+python3 - "$work/3rdparty/vboot/firmware/lib/tpm_lite/tlcl.c" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+source = path.read_text()
+old = "uint32_t TlclSetGlobalLock(void)\n{\n\tuint32_t x;\n"
+new = old.replace("uint32_t x;", "uint32_t x = 0;")
+if source.count(old) == 1:
+    path.write_text(source.replace(old, new, 1))
+elif source.count(old) != 0 or source.count(new) != 1:
+    raise SystemExit("Unexpected upstream vboot lock helper; review compatibility patch")
+PY
+
 host_make=(HOSTCC=clang HOSTCXX=clang++)
 for attempt in 1 2 3; do
     if make -C "$work" crossgcc-i386 CPUS="$(nproc)"; then
