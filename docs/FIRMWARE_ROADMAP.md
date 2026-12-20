@@ -78,6 +78,13 @@ Goals:
 
 - [ ] **TASK-00881** record firmware stage timings.
 
+  IMPLEMENTED — VERIFICATION REQUIRED. The firmware integration workflow
+  records elapsed and delta nanoseconds for ordered serial markers in
+  `firmware-timings.json`. The clock starts before launching timeout/QEMU.
+  These host-observed intervals include emulator startup and serial buffering.
+  Host subprocess tests cover successful, missing, misordered, malformed and
+  timed-out streams. Physical power-on timing is outside this measurement.
+
 This gives us a place to develop UX and hand-off contracts without risking hardware.
 
 ---

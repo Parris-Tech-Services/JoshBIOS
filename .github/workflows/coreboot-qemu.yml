@@ -47,24 +47,16 @@ jobs:
           git -C joshos rev-parse HEAD > build/kernel-commit.txt
           rm -f build/coreboot-boot.log
           status=0
-          timeout 20s qemu-system-x86_64 \
+          python3 tools/firmware_timing.py timeout 20s qemu-system-x86_64 \
             -machine pc -m 256M -vga std -boot order=c \
             -bios build/coreboot-qemu.rom \
             -debugcon file:build/seabios.log -global isa-debugcon.iobase=0x402 \
             -drive if=ide,index=0,format=raw,file=build/joshbios-joshos.img \
-            -display none -serial stdio -monitor none -no-reboot \
-            > build/coreboot-boot.log 2>&1 || status=$?
+            -display none -serial stdio -monitor none -no-reboot || status=$?
           cat build/seabios.log || true
           echo "===== coreboot boot log ====="
           cat build/coreboot-boot.log
-          test $status -eq 0 -o $status -eq 124
-          for marker in coreboot JOSHBOOT_PARTITION_OK JOSHBOOT_FAT32_OK JOSHBOOT_HANDOFF_READY JOSHOS_BOOT_ADAPTER_OK JOSHOS_BOOT_OK; do
-            if [ "$marker" = coreboot ]; then
-              grep -qi "$marker" build/coreboot-boot.log || { echo "Missing required marker: $marker"; exit 1; }
-            else
-              grep -q "$marker" build/coreboot-boot.log || { echo "Missing required marker: $marker"; exit 1; }
-            fi
-          done
+          test "$status" -eq 0
           echo "coreboot -> SeaBIOS -> JoshBootloader -> JoshOS smoke test passed."
 
       - name: Upload virtual firmware evidence
@@ -80,5 +72,6 @@ jobs:
             build/vga-optionrom.sha256
             build/kernel-commit.txt
             build/seabios.log
+            build/firmware-timings.json
           if-no-files-found: error
           retention-days: 3
