@@ -4,7 +4,14 @@
 #define ELFCLASS64 2u
 #define ELFDATA2LSB 1u
 #define EV_CURRENT 1u
+#define ET_REL 1u
 #define ET_EXEC 2u
+#define PT_DYNAMIC 2u
+#define PT_INTERP 3u
+#define SHT_RELA 4u
+#define SHT_REL 9u
+#define SHT_RELR 19u
+#define SHF_ALLOC 2u
 #define ET_DYN 3u
 #define EM_X86_64 62u
 
@@ -36,7 +43,24 @@ typedef struct {
     je_u64 memsz;
     je_u64 align;
 } Elf64ProgramHeader;
+
+typedef struct {
+    je_u32 name;
+    je_u32 type;
+    je_u64 flags;
+    je_u64 addr;
+    je_u64 offset;
+    je_u64 size;
+    je_u32 link;
+    je_u32 info;
+    je_u64 addralign;
+    je_u64 entsize;
+} Elf64SectionHeader;
 #pragma pack(pop)
+
+_Static_assert(sizeof(Elf64Header) == 64, "ELF64 header size");
+_Static_assert(sizeof(Elf64ProgramHeader) == 56, "ELF64 program header size");
+_Static_assert(sizeof(Elf64SectionHeader) == 64, "ELF64 section header size");
 
 static int add_overflows(je_u64 a, je_u64 b) {
     return ~a < b;
@@ -79,7 +103,7 @@ static const Elf64Header *header_if_basic_valid(
         *status = JOSH_ELF64_ERR_VERSION;
         return 0;
     }
-    if (h->type == ET_DYN) {
+    if (h->type == ET_DYN || h->type == ET_REL) {
         *status = JOSH_ELF64_ERR_RELOCATION_MODEL;
         return 0;
     }
@@ -102,6 +126,40 @@ static const Elf64Header *header_if_basic_valid(
         return 0;
     }
 
+    /* This loader copies fixed-address, fully linked executables. There is
+     * no runtime linker, interpreter, load bias or relocation application.
+     * Check every program header, including ones that are not PT_LOAD. */
+    const je_u8 *base = (const je_u8 *)image;
+    for (je_u16 i = 0; i < h->phnum; ++i) {
+        const Elf64ProgramHeader *p = (const Elf64ProgramHeader *)(
+            base + h->phoff + (je_u64)i * h->phentsize);
+        if (p->type == PT_DYNAMIC || p->type == PT_INTERP) {
+            *status = JOSH_ELF64_ERR_RELOCATION_MODEL;
+            return 0;
+        }
+    }
+
+    /* Sections are optional; stripped executables remain supported. If
+     * present, reject allocated runtime-relocation sections. Nonallocated
+     * debug/linker relocation records need no runtime processing. Extended
+     * section counts are not supported by this narrow loader. */
+    if (h->shoff != 0 || h->shnum != 0) {
+        if (h->shoff == 0 || h->shnum == 0 ||
+            h->shentsize != sizeof(Elf64SectionHeader) ||
+            !range_inside(h->shoff, (je_u64)h->shnum * h->shentsize, image_size)) {
+            *status = JOSH_ELF64_ERR_SHDR;
+            return 0;
+        }
+        for (je_u16 i = 0; i < h->shnum; ++i) {
+            const Elf64SectionHeader *sh = (const Elf64SectionHeader *)(
+                base + h->shoff + (je_u64)i * h->shentsize);
+            if ((sh->flags & SHF_ALLOC) != 0 &&
+                (sh->type == SHT_RELA || sh->type == SHT_REL || sh->type == SHT_RELR)) {
+                *status = JOSH_ELF64_ERR_RELOCATION_MODEL;
+                return 0;
+            }
+        }
+    }
     *status = JOSH_ELF64_OK;
     return h;
 }
@@ -234,12 +292,13 @@ const char *josh_elf64_status_string(JoshElf64Status status) {
         case JOSH_ELF64_ERR_ENDIAN: return "not little endian";
         case JOSH_ELF64_ERR_VERSION: return "unsupported ELF version";
         case JOSH_ELF64_ERR_TYPE: return "not executable ELF";
-        case JOSH_ELF64_ERR_RELOCATION_MODEL: return "unsupported position-independent/relocatable ELF";
+        case JOSH_ELF64_ERR_RELOCATION_MODEL: return "unsupported ELF relocation or dynamic-linking model";
         case JOSH_ELF64_ERR_MACHINE: return "not x86-64";
         case JOSH_ELF64_ERR_PHDR: return "invalid program headers";
         case JOSH_ELF64_ERR_SEGMENT: return "invalid load segment";
         case JOSH_ELF64_ERR_OVERLAP: return "overlapping load segments";
         case JOSH_ELF64_ERR_ENTRY: return "entry outside executable segment";
+        case JOSH_ELF64_ERR_SHDR: return "invalid or unsupported section headers";
         default: return "unknown ELF error";
     }
 }

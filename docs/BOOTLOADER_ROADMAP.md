@@ -46,7 +46,7 @@ Keep it as:
 - minimal loader smoke target;
 - fallback way to isolate bootloader bugs from kernel bugs.
 
-Rename/document it clearly as a **test payload**, never the canonical Josh kernel.
+Rename/document it clearly as a **test payload**, never the canonical Josh kernel. The raw unpartitioned regression path returns its historical 16-byte v1 record in EAX and does not require long mode. Native boot always uses the partitioned FAT32 path and ABI 0.1. CI requires JOSHBOOT_REGRESSION32_HANDOFF plus the local payload's boot-info and boot-success markers.
 
 ---
 
@@ -93,6 +93,10 @@ Must correctly:
 - [ ] **UN-20261024-025-0093** reject unsupported relocation models explicitly.
 
 Add host-side parser tests and malformed-image fixtures.
+
+The supported executable model is fixed-address, fully linked x86-64 ET_EXEC. Reject ET_DYN (including static PIE), ET_REL, PT_DYNAMIC, PT_INTERP, and allocated REL/RELA/RELR sections; sectionless executable images and nonallocated relocation/debug records remain valid. No dynamic linker, interpreter, load bias or runtime relocations are implemented. Validate table bounds before reading section/program headers. Legacy BIOS validates the full destination against usable E820 memory and prohibits overlap with the staged ELF before copying any segment. A rejected candidate may select only another configured, validated fallback; if none exists, halt without handoff.
+
+The Phase 1 acceptance matrix runs real mutated ELF candidates inside disposable FAT32 disks, with required rejection/fallback markers and no handoff on exhausted candidates. It also tests multiple RAM sizes and a distinct 640x480 VBE mode using an isolated test-only stage2 build. The normal firmware mode-selection policy is unchanged.
 
 ---
 

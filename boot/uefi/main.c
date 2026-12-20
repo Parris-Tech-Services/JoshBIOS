@@ -155,12 +155,16 @@ static EFI_STATUS load_files(EFI_HANDLE image,EFI_SYSTEM_TABLE*st,josh_boot_conf
                 s=read_file(st->BootServices,root,path,&candidate_image,&candidate_size);
                 if(!EFI_ERROR(s)){
                     JoshElf64Summary check;
-                    if(josh_elf64_validate(candidate_image,candidate_size,&check)==JOSH_ELF64_OK){
+                    JoshElf64Status elf_status=josh_elf64_validate(candidate_image,candidate_size,&check);
+                    if(elf_status==JOSH_ELF64_OK){
                         *kernel=candidate_image;*kernel_size=candidate_size;
                         root->Close(root);
                         serial_write("JOSHUEFI_KERNEL_FILE_LOADED\r\n");
                         return EFI_SUCCESS;
                     }
+                    if(elf_status==JOSH_ELF64_ERR_RELOCATION_MODEL)serial_write("JOSHUEFI_REJECT_RELOCATION_MODEL\r\n");
+                    else serial_write("JOSHUEFI_REJECT_ELF64\r\n");
+                    serial_write(josh_elf64_status_string(elf_status));serial_write("\r\n");
                     st->BootServices->FreePool(candidate_image);
                 }
             }

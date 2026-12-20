@@ -140,6 +140,14 @@ static void serial_write(const char *message) {
     }
 }
 
+static void serial_hex32(unsigned int value) {
+    char text[9];
+    for (unsigned int i = 0; i < 8; ++i)
+        text[i] = "0123456789abcdef"[(value >> ((7u - i) * 4u)) & 15u];
+    text[8] = '\0';
+    serial_write(text);
+}
+
 static void memzero(void *destination, unsigned int length) {
     unsigned char *d = destination;
     while (length--) *d++ = 0;
@@ -184,20 +192,51 @@ static int bios_block_read_bounced(
     return 0;
 }
 
-static int staging_range_is_usable(void) {
+static int physical_range_is_usable(unsigned long long start,
+                                    unsigned long long end) {
     const JoshMemoryMapEntry *entries =
         (const JoshMemoryMapEntry *)MEMORY_MAP_ADDR;
-    unsigned long long start = KERNEL_IMAGE_ADDR;
-    unsigned long long end = start + KERNEL_IMAGE_BYTES;
-
+    int covered = 0;
+    if (start >= end || e820_count > JOSH_BOOT_MAX_MEMORY_ENTRIES) return 0;
     for (unsigned int i = 0; i < e820_count; ++i) {
-        if (entries[i].type != JOSH_MEMORY_USABLE) continue;
         unsigned long long entry_start = entries[i].base;
         unsigned long long entry_end = entry_start + entries[i].length;
-        if (entry_end < entry_start) continue;
-        if (start >= entry_start && end <= entry_end) return 1;
+        if (entry_end < entry_start) return 0;
+        if (entry_start == entry_end) continue;
+        if (entries[i].type == JOSH_MEMORY_USABLE) {
+            if (start >= entry_start && end <= entry_end) covered = 1;
+        } else if (start < entry_end && entry_start < end) {
+            return 0; /* Reserved ranges override overlapping usable RAM. */
+        }
     }
-    return 0;
+    return covered;
+}
+
+static int staging_range_is_usable(void) {
+    return physical_range_is_usable(KERNEL_IMAGE_ADDR,
+                                    KERNEL_IMAGE_ADDR + KERNEL_IMAGE_BYTES);
+}
+
+/* Check the entire fixed-address destination before copying any PT_LOAD.
+ * An image must not overwrite the staged ELF or cross into reserved RAM. */
+static int kernel_range_is_usable(const JoshElf64Summary *summary) {
+    if (summary->virtual_min < KERNEL_VIRT_BASE ||
+        summary->virtual_max <= summary->virtual_min ||
+        summary->virtual_max - KERNEL_VIRT_BASE >
+            (unsigned long long)(KERNEL_PHYS_LIMIT - KERNEL_PHYS_BASE)) return 0;
+    unsigned long long start = KERNEL_PHYS_BASE + summary->virtual_min - KERNEL_VIRT_BASE;
+    unsigned long long end = KERNEL_PHYS_BASE + summary->virtual_max - KERNEL_VIRT_BASE;
+    if (start < KERNEL_IMAGE_ADDR + KERNEL_IMAGE_BYTES && KERNEL_IMAGE_ADDR < end) return 0;
+    return physical_range_is_usable(start, end);
+}
+
+static void report_elf_rejection(JoshElf64Status status) {
+    if (status == JOSH_ELF64_ERR_RELOCATION_MODEL)
+        serial_write("JOSHBOOT_REJECT_RELOCATION_MODEL\n");
+    else
+        serial_write("JOSHBOOT_REJECT_ELF64\n");
+    serial_write(josh_elf64_status_string(status));
+    serial_write("\n");
 }
 
 static int bytes_equal(
@@ -371,6 +410,7 @@ static int read_kernel_candidate(
 
     josh_fat32_file_t kernel;
     if (josh_fat32_open_path(filesystem, path, &kernel) != JOSH_FAT32_OK) {
+        serial_write("JOSHBOOT_REJECT_KERNEL_PATH\n");
         return -1;
     }
     if (kernel.size == 0 || kernel.size > KERNEL_IMAGE_BYTES) return -1;
@@ -389,11 +429,14 @@ static int read_kernel_candidate(
     }
 
     JoshElf64Summary summary;
-    if (josh_elf64_validate(
-            (const void *)KERNEL_IMAGE_ADDR,
-            kernel.size,
-            &summary
-        ) != JOSH_ELF64_OK) {
+    JoshElf64Status status = josh_elf64_validate(
+            (const void *)KERNEL_IMAGE_ADDR, kernel.size, &summary);
+    if (status != JOSH_ELF64_OK) {
+        report_elf_rejection(status);
+        return -1;
+    }
+    if (!kernel_range_is_usable(&summary)) {
+        serial_write("JOSHBOOT_REJECT_KERNEL_RANGE\n");
         return -1;
     }
 
@@ -574,14 +617,12 @@ static int load_elf(JoshElf64Summary *summary, unsigned int image_bytes) {
     JoshElf64Status status =
         josh_elf64_validate(image, image_bytes, summary);
 
-    if (status != JOSH_ELF64_OK) return -1;
-    if (summary->virtual_min < KERNEL_VIRT_BASE ||
-        summary->virtual_max <= summary->virtual_min) {
+    if (status != JOSH_ELF64_OK) {
+        report_elf_rejection(status);
         return -1;
     }
-
-    if (summary->virtual_max - KERNEL_VIRT_BASE >
-        (unsigned long long)(KERNEL_PHYS_LIMIT - KERNEL_PHYS_BASE)) {
+    if (!kernel_range_is_usable(summary)) {
+        serial_write("JOSHBOOT_REJECT_KERNEL_RANGE\n");
         return -1;
     }
 
@@ -700,36 +741,62 @@ int stage2_pm_main(void) {
     serial_init();
     serial_write("JOSHBOOT_SOURCE=" JOSH_SOURCE_REVISION "\n");
 
+    /* The unpartitioned, raw 32-bit regression payload is not JoshOS.
+     * Restore its distinct historical ABI without reading the native staging
+     * buffer or requiring an x86-64 CPU. EAX retains the returned pointer. */
+    if (!filesystem_boot) {
+        const unsigned char *payload = (const unsigned char *)0x10000u;
+        if (payload[0] == 0x7f && payload[1] == 'E' &&
+            payload[2] == 'L' && payload[3] == 'F') {
+            serial_write("JOSHBOOT_ERROR_FIXED_EXTENT_ELF\n");
+            for (;;) __asm__ volatile ("cli; hlt");
+        }
+        typedef struct __attribute__((packed)) {
+            unsigned int magic;
+            unsigned short version;
+            unsigned short size;
+            unsigned char boot_drive;
+            unsigned char firmware_type;
+            unsigned short flags;
+            unsigned int reserved;
+        } LocalRegressionBootInfo;
+        _Static_assert(sizeof(LocalRegressionBootInfo) == 16, "local regression ABI");
+        LocalRegressionBootInfo *legacy = (LocalRegressionBootInfo *)BOOTINFO_ADDR;
+        memzero(legacy, sizeof(*legacy));
+        legacy->magic = 0x48534f4au;
+        legacy->version = 1;
+        legacy->size = sizeof(*legacy);
+        legacy->boot_drive = boot_drive;
+        legacy->firmware_type = 1;
+        serial_write("JOSHBOOT_REGRESSION32_HANDOFF\n");
+        return BOOTINFO_ADDR;
+    }
+
     if (!cpu_has_long_mode()) {
         serial_write("JOSHBOOT_ERROR_CPU_LONG_MODE\n");
         for (;;) __asm__ volatile ("cli; hlt");
     }
     serial_write("JOSHBOOT_CPU_LONG_MODE_OK\n");
 
-    if (filesystem_boot && !staging_range_is_usable()) {
+    if (!staging_range_is_usable()) {
         serial_write("JOSHBOOT_ERROR_STAGING_MEMORY\n");
         for (;;) __asm__ volatile ("cli; hlt");
     }
 
+    /* Partitioned disks must always load the configured FAT32 file. A
+     * coincidental ELF signature in RAM must never bypass boot policy. */
+    serial_write("JOSHBOOT_FS_LOAD_BEGIN\n");
+    if (load_kernel_file(&image_bytes, &boot_config) != 0) {
+        serial_write("JOSHBOOT_ERROR_FILESYSTEM_LOAD\n");
+        for (;;) __asm__ volatile ("cli; hlt");
+    }
+
+    active_config = &boot_config;
+
     if (image[0] != 0x7f || image[1] != 'E' ||
         image[2] != 'L' || image[3] != 'F') {
-        if (!filesystem_boot) {
-            return 0;
-        }
-
-        serial_write("JOSHBOOT_FS_LOAD_BEGIN\n");
-        if (load_kernel_file(&image_bytes, &boot_config) != 0) {
-            serial_write("JOSHBOOT_ERROR_FILESYSTEM_LOAD\n");
-            for (;;) __asm__ volatile ("cli; hlt");
-        }
-
-        active_config = &boot_config;
-
-        if (image[0] != 0x7f || image[1] != 'E' ||
-            image[2] != 'L' || image[3] != 'F') {
-            serial_write("JOSHBOOT_ERROR_KERNEL_NOT_ELF\n");
-            for (;;) __asm__ volatile ("cli; hlt");
-        }
+        serial_write("JOSHBOOT_ERROR_KERNEL_NOT_ELF\n");
+        for (;;) __asm__ volatile ("cli; hlt");
     }
 
     serial_write("JOSHBOOT_ELF64_DETECTED\n");
@@ -741,6 +808,12 @@ int stage2_pm_main(void) {
     }
 
     fill_boot_info(&summary, active_config);
+    const JoshBootInfo *info = (const JoshBootInfo *)BOOTINFO_ADDR;
+    serial_write("JOSHBOOT_FRAMEBUFFER=");
+    serial_hex32(info->framebuffer.width);
+    serial_write("x");
+    serial_hex32(info->framebuffer.height);
+    serial_write("\n");
     build_page_tables();
     stage2_kernel_entry = summary.entry;
 
