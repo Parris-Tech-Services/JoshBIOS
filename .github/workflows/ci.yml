@@ -2,6 +2,14 @@ name: CI
 
 on:
   workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
 
 permissions:
   contents: read
@@ -27,7 +35,9 @@ jobs:
           sudo apt-get install -y qemu-system-x86 clang lld mtools ovmf curl git
 
       - name: Host parser and storage tests
-        run: make host-tests
+        run: |
+          make host-tests
+          python3 tests/test_firmware_timing.py
 
       - name: Build legacy BIOS path
         run: make all
