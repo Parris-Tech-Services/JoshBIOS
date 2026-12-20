@@ -26,7 +26,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             acpica-tools bison build-essential curl flex git gnat libncurses-dev libssl-dev \
-            zlib1g-dev pkgconf python-is-python3 nasm mtools qemu-system-x86 \
+            zlib1g-dev pkgconf python-is-python3 nasm mtools qemu-system-x86 seabios \
             clang lld
 
       - name: Build canonical JoshOS kernel
@@ -43,14 +43,18 @@ jobs:
 
       - name: Boot coreboot to JoshBootloader to JoshOS
         run: |
+          sha256sum -c build/coreboot-qemu.rom.sha256
+          git -C joshos rev-parse HEAD > build/kernel-commit.txt
           rm -f build/coreboot-boot.log
           status=0
           timeout 20s qemu-system-x86_64 \
-            -machine pc -m 256M \
+            -machine pc -m 256M -vga std -boot order=c \
             -bios build/coreboot-qemu.rom \
-            -drive format=raw,file=build/joshbios-joshos.img \
+            -debugcon file:build/seabios.log -global isa-debugcon.iobase=0x402 \
+            -drive if=ide,index=0,format=raw,file=build/joshbios-joshos.img \
             -display none -serial stdio -monitor none -no-reboot \
             > build/coreboot-boot.log 2>&1 || status=$?
+          cat build/seabios.log || true
           echo "===== coreboot boot log ====="
           cat build/coreboot-boot.log
           test $status -eq 0 -o $status -eq 124
@@ -72,5 +76,9 @@ jobs:
             build/coreboot-qemu.rom
             build/coreboot-qemu.rom.sha256
             build/coreboot-boot.log
+            build/coreboot-cbfs.txt
+            build/vga-optionrom.sha256
+            build/kernel-commit.txt
+            build/seabios.log
           if-no-files-found: error
           retention-days: 3

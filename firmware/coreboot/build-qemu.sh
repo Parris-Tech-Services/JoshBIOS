@@ -34,6 +34,15 @@ make -C "$work" "${host_make[@]}" -j"$(nproc)"
 test -s "$work/build/coreboot.rom"
 test -x "$work/build/cbfstool"
 
+# Stage 2 requires a 32-bit linear VBE mode. Provide the standard Bochs
+# VGA option ROM explicitly for the emulated 1234:1111 adapter. A coreboot
+# SeaBIOS payload cannot assume the standalone BIOS ROM search path.
+vga="${QEMU_VGA_ROM:-/usr/share/seabios/vgabios-stdvga.bin}"
+test -s "$vga" || { echo "Missing QEMU stdvga ROM: $vga" >&2; exit 1; }
+"$work/build/cbfstool" "$work/build/coreboot.rom" add \
+    -f "$vga" -n pci1234,1111.rom -t optionrom
+sha256sum "$vga" > "$repo_root/build/vga-optionrom.sha256"
+
 # SeaBIOS is a coreboot payload here, so make the smoke-test boot path explicit
 # in CBFS instead of relying on an interactive menu/default-device timeout.
 # The path below is the QEMU i440fx primary ATA disk reported by SeaBIOS.
@@ -47,8 +56,11 @@ printf '\x00\x00\x00\x00' > "$runtime_cfg/show-boot-menu"
 "$work/build/cbfstool" "$work/build/coreboot.rom" add \
     -f "$runtime_cfg/show-boot-menu" -n etc/show-boot-menu -t raw
 
-"$work/build/cbfstool" "$work/build/coreboot.rom" print | grep -q 'bootorder'
-"$work/build/cbfstool" "$work/build/coreboot.rom" print | grep -q 'etc/show-boot-menu'
+manifest="$repo_root/build/coreboot-cbfs.txt"
+"$work/build/cbfstool" "$work/build/coreboot.rom" print > "$manifest"
+for entry in bootorder etc/show-boot-menu pci1234,1111.rom; do
+    grep -Fq "$entry" "$manifest"
+done
 
 cp "$work/build/coreboot.rom" "$repo_root/build/coreboot-qemu.rom"
 sha256sum "$repo_root/build/coreboot-qemu.rom" > "$repo_root/build/coreboot-qemu.rom.sha256"

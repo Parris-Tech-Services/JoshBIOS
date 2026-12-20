@@ -68,6 +68,14 @@ Goals:
 - [ ] **TASK-00878** serial console from earliest practical stage;
 - [ ] **TASK-00879** deterministic build metadata;
 - [ ] **TASK-00880** CI launches firmware → JoshBootloader → test payload;
+
+  IMPLEMENTED — VERIFICATION REQUIRED. Run 35481962717 built the firmware
+  but failed during QEMU boot. Its log expired (HTTP 410). The i440fx test
+  now supplies a standard VGA option ROM for Stage 2 VBE, pins the primary
+  IDE drive, verifies the firmware checksum and captures SeaBIOS debug output
+  independently of serial. Keep this gate open until the live workflow
+  produces all canonical handoff and kernel success markers.
+
 - [ ] **TASK-00881** record firmware stage timings.
 
 This gives us a place to develop UX and hand-off contracts without risking hardware.
