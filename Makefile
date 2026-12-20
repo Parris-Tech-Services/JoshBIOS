@@ -9,6 +9,8 @@ BUILD := build
 STAGE2_SECTORS := 64
 KERNEL_SECTORS := 8192
 JOSHOS_KERNEL ?= joshos/kernel/bin/kernel
+UEFI_RAM ?= 256M
+UEFI_LOG ?= $(BUILD)/uefi.log
 BRIDGE_IMAGE := $(BUILD)/joshbios-joshos.img
 BAD_CONFIG_IMAGE := $(BUILD)/joshbios-bad-config.img
 ROLLBACK_IMAGE := $(BUILD)/joshbios-rollback.img
@@ -27,7 +29,7 @@ QEMU_BIOS_ARG = $(if $(strip $(QEMU_BIOS)),-bios "$(QEMU_BIOS)",)
 OVMF_CODE ?= $(firstword $(wildcard /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_CODE.fd))
 OVMF_VARS ?= $(firstword $(wildcard /usr/share/OVMF/OVMF_VARS_4M.fd /usr/share/OVMF/OVMF_VARS.fd))
 
-.PHONY: all clean image check run smoke host-tests bridge-image bridge-smoke bridge-config-fail-smoke bridge-rollback-smoke bridge-recovery-smoke uefi uefi-image uefi-smoke uefi-invalid-smoke uefi-recovery-smoke
+.PHONY: all clean image check run smoke host-tests bridge-image bridge-smoke bridge-config-fail-smoke bridge-rollback-smoke bridge-recovery-smoke uefi uefi-image uefi-smoke uefi-memory-matrix-smoke uefi-invalid-smoke uefi-recovery-smoke
 all: image check
 
 .PHONY: FORCE_BUILD_ID
@@ -314,35 +316,41 @@ uefi-smoke: uefi-image
 	@test -n "$(OVMF_CODE)" || { echo "OVMF code image not found"; exit 1; }
 	@test -n "$(OVMF_VARS)" || { echo "OVMF vars image not found"; exit 1; }
 	@cp "$(OVMF_VARS)" $(BUILD)/OVMF_VARS.fd
-	@set -e; rm -f $(BUILD)/uefi.log; \
+	@set -e; rm -f $(UEFI_LOG); \
 	  status=0; \
 	  timeout 20s qemu-system-x86_64 \
-	    -machine q35 -m 256M -nic user,model=e1000 \
+	    -machine q35 -m $(UEFI_RAM) -nic user,model=e1000 \
 	    -drive if=pflash,format=raw,readonly=on,file="$(OVMF_CODE)" \
 	    -drive if=pflash,format=raw,file=$(BUILD)/OVMF_VARS.fd \
 	    -drive format=raw,file=$(BUILD)/joshuefi.img \
 	    -display none -serial stdio -monitor none -no-reboot \
-	    > $(BUILD)/uefi.log 2>&1 || status=$$?; \
+	    > $(UEFI_LOG) 2>&1 || status=$$?; \
 	  test $$status -eq 0 -o $$status -eq 124; \
-	  grep -q JOSHUEFI_ENTRY_OK $(BUILD)/uefi.log; \
-	  grep -q JOSHUEFI_CONFIG_OK $(BUILD)/uefi.log; \
-	  grep -q JOSHUEFI_SLOT_CURRENT $(BUILD)/uefi.log; \
-	  grep -q JOSHUEFI_KERNEL_FILE_LOADED $(BUILD)/uefi.log; \
+	  grep -q JOSHUEFI_ENTRY_OK $(UEFI_LOG); \
+	  grep -q JOSHUEFI_CONFIG_OK $(UEFI_LOG); \
+	  grep -q JOSHUEFI_SLOT_CURRENT $(UEFI_LOG); \
+	  grep -q JOSHUEFI_KERNEL_FILE_LOADED $(UEFI_LOG); \
 	  expected=$$(sha256sum "$(JOSHOS_KERNEL)" | awk '{print $$1}'); \
-	  grep -q "JOSHUEFI_KERNEL_SHA256=$$expected" $(BUILD)/uefi.log; \
-	  grep -q JOSHUEFI_ELF64_LOADED $(BUILD)/uefi.log; \
-	  grep -q JOSHUEFI_GOP_OK $(BUILD)/uefi.log; \
-	  grep -q JOSHUEFI_MEMORY_MAP_OK $(BUILD)/uefi.log; \
-	  grep -q JOSHUEFI_EXIT_BOOT_SERVICES_OK $(BUILD)/uefi.log; \
-	  grep -q JOSHUEFI_HANDOFF_READY $(BUILD)/uefi.log; \
-	  grep -q JOSHOS_KERNEL_ENTERED $(BUILD)/uefi.log; \
-	  grep -q JOSHOS_BOOT_ADAPTER_OK $(BUILD)/uefi.log; \
-	  grep -q JOSHOS_RSDP_OK $(BUILD)/uefi.log; \
-	  grep -q JOSHOS_SMBIOS_OK $(BUILD)/uefi.log; \
-	  grep -q JOSHOS_CMDLINE_OK $(BUILD)/uefi.log; \
-	  grep -q JOSHOS_PAGING_OWNED_OK $(BUILD)/uefi.log; \
-	  grep -q JOSHOS_BOOT_OK $(BUILD)/uefi.log; \
+	  grep -q "JOSHUEFI_KERNEL_SHA256=$$expected" $(UEFI_LOG); \
+	  grep -q JOSHUEFI_ELF64_LOADED $(UEFI_LOG); \
+	  grep -q JOSHUEFI_GOP_OK $(UEFI_LOG); \
+	  grep -q JOSHUEFI_MEMORY_MAP_OK $(UEFI_LOG); \
+	  grep -q JOSHUEFI_EXIT_BOOT_SERVICES_OK $(UEFI_LOG); \
+	  grep -q JOSHUEFI_HANDOFF_READY $(UEFI_LOG); \
+	  grep -q JOSHOS_KERNEL_ENTERED $(UEFI_LOG); \
+	  grep -q JOSHOS_BOOT_ADAPTER_OK $(UEFI_LOG); \
+	  grep -q JOSHOS_RSDP_OK $(UEFI_LOG); \
+	  grep -q JOSHOS_SMBIOS_OK $(UEFI_LOG); \
+	  grep -q JOSHOS_CMDLINE_OK $(UEFI_LOG); \
+	  grep -q JOSHOS_PAGING_OWNED_OK $(UEFI_LOG); \
+	  grep -q JOSHOS_BOOT_OK $(UEFI_LOG); \
 	  echo "JoshUEFI -> JoshOS OVMF boot smoke test passed."
+
+uefi-memory-matrix-smoke: uefi-image
+	@set -e; for ram in 128M 512M; do \
+	  $(MAKE) uefi-smoke UEFI_RAM=$$ram UEFI_LOG=$(BUILD)/uefi-$$ram.log; \
+	done
+	@echo "JoshUEFI 128/512 MiB OVMF boot matrix passed."
 
 uefi-recovery-smoke: uefi-image
 	@test -n "$(OVMF_CODE)" || { echo "OVMF code image not found"; exit 1; }

@@ -66,6 +66,9 @@ jobs:
       - name: UEFI OVMF boot smoke test
         run: make uefi-smoke
 
+      - name: UEFI multiple-RAM boot matrix
+        run: make uefi-memory-matrix-smoke
+
       - name: UEFI recovery fallback smoke test
         run: make uefi-recovery-smoke
 
@@ -83,6 +86,8 @@ jobs:
           cat build/uefi-invalid-config.log
           cat build/uefi-corrupt-kernel.log
           cat build/uefi-corrupt-all.log
+          cat build/uefi-128M.log
+          cat build/uefi-512M.log
 
       - name: Record checksums
         run: |
@@ -125,6 +130,8 @@ jobs:
             build/uefi-invalid-config.log
             build/uefi-corrupt-kernel.log
             build/uefi-corrupt-all.log
+            build/uefi-128M.log
+            build/uefi-512M.log
           if-no-files-found: error
           retention-days: 3
 
