@@ -64,26 +64,30 @@ Use QEMU as the first integration target.
 Goals:
 
 - [ ] **TASK-00876** establish reproducible firmware build container/toolchain;
-- [ ] **TASK-00877** boot a JoshFirmware/JoshBIOS payload under a supported virtual firmware environment;
-- [ ] **TASK-00878** serial console from earliest practical stage;
+- [x] **TASK-00877** boot a JoshFirmware/JoshBIOS payload under a supported virtual firmware environment — [coreboot QEMU CI](https://github.com/Parris-Tech-Services/JoshBIOS/actions/runs/50586562016);
+- [x] **TASK-00878** serial console from earliest practical stage — [coreboot boot log](https://github.com/Parris-Tech-Services/JoshBIOS/actions/runs/50586562016/artifacts/17349883454);
 - [ ] **TASK-00879** deterministic build metadata;
-- [ ] **TASK-00880** CI launches firmware → JoshBootloader → test payload;
+- [x] **TASK-00880** CI launches firmware → JoshBootloader → test payload — [coreboot QEMU CI](https://github.com/Parris-Tech-Services/JoshBIOS/actions/runs/50586562016);
 
-  IMPLEMENTED — VERIFICATION REQUIRED. Run 35481962717 built the firmware
-  but failed during QEMU boot. Its log expired (HTTP 410). The i440fx test
-  now supplies a standard VGA option ROM for Stage 2 VBE, pins the primary
-  IDE drive, verifies the firmware checksum and captures SeaBIOS debug output
-  independently of serial. Keep this gate open until the live workflow
-  produces all canonical handoff and kernel success markers.
+  VERIFIED 20 December 2026. The pinned coreboot build boots SeaBIOS, then
+  JoshBootloader, then the canonical JoshOS kernel in QEMU. CI run
+  50586562016 produced `JOSHBOOT_PARTITION_OK`, `JOSHBOOT_FAT32_OK`,
+  `JOSHBOOT_HANDOFF_READY`, `JOSHOS_BOOT_ADAPTER_OK` and `JOSHOS_BOOT_OK` in
+  order. Firmware PR #7 merged only after both the legacy/UEFI and coreboot
+  lanes passed. The `CONFIG_SEABIOS_HARDWARE_IRQ` fallback is required on this
+  payload path: without it the boot menu's INT 1Ah ticks never advanced and the
+  log stopped at SeaBIOS jumping to the boot sector.
 
-- [ ] **TASK-00881** record firmware stage timings.
+- [x] **TASK-00881** record firmware stage timings — [firmware-timings.json](https://github.com/Parris-Tech-Services/JoshBIOS/actions/runs/50586562016/artifacts/17349883454).
 
-  IMPLEMENTED — VERIFICATION REQUIRED. The firmware integration workflow
-  records elapsed and delta nanoseconds for ordered serial markers in
-  `firmware-timings.json`. The clock starts before launching timeout/QEMU.
-  These host-observed intervals include emulator startup and serial buffering.
-  Host subprocess tests cover successful, missing, misordered, malformed and
-  timed-out streams. Physical power-on timing is outside this measurement.
+  VERIFIED. The firmware integration workflow records elapsed and delta
+  nanoseconds for ordered serial markers in `firmware-timings.json`. In run
+  50586562016 the markers appeared in order at 0.225 s, 3.647 s, 3.648 s,
+  3.887 s, 3.888 s and 4.031 s. The clock starts before launching timeout/QEMU,
+  so these host-observed intervals include emulator startup and serial
+  buffering. Host subprocess tests cover successful, missing, misordered,
+  malformed and timed-out streams. Physical power-on timing is outside this
+  measurement.
 
 This gives us a place to develop UX and hand-off contracts without risking hardware.
 
