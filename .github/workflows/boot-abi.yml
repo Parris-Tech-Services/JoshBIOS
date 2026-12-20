@@ -32,7 +32,7 @@ jobs:
         with:
           repository: joshuaparris-max/JoshOS
           # Initial coordinated PR uses the exact consumer candidate; main uses main.
-          ref: ${{ github.event_name == 'pull_request' && github.head_ref == 'boot/phase0-producer-conformance' && '2fe1be2613834d631a47908f93be7ed7aeb4d6f8' || 'main' }}
+          ref: ${{ github.event_name == 'pull_request' && github.head_ref == 'boot/phase0-producer-conformance' && 'e25a79031667fe021e476e64f4dee0034f0863a9' || 'main' }}
           path: joshos
           persist-credentials: false
       - name: Install toolchain
