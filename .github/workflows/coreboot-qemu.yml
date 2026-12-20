@@ -30,7 +30,7 @@ jobs:
     timeout-minutes: 60
     env:
       COREBOOT_REV: cb2619b3bdd60e56bb1ff970f9e2126c3042668e
-      COREBOOT_ARCHIVE_CACHE: ${{ runner.temp }}/coreboot-source-archives
+      COREBOOT_ARCHIVE_CACHE: ${{ github.workspace }}/build/coreboot-source-archives
     steps:
       - name: Checkout JoshBIOS
         uses: actions/checkout@v4
@@ -58,7 +58,7 @@ jobs:
         uses: actions/cache/restore@v4
         continue-on-error: true
         with:
-          path: ${{ runner.temp }}/coreboot-source-archives
+          path: ${{ env.COREBOOT_ARCHIVE_CACHE }}
           key: coreboot-archives-v1-${{ env.COREBOOT_REV }}
 
       - name: Build canonical JoshOS kernel
@@ -85,7 +85,7 @@ jobs:
         uses: actions/cache/save@v4
         continue-on-error: true
         with:
-          path: ${{ runner.temp }}/coreboot-source-archives
+          path: ${{ env.COREBOOT_ARCHIVE_CACHE }}
           key: coreboot-archives-v1-${{ env.COREBOOT_REV }}
 
       - name: Verify Compaq 610 chipset support exists upstream
