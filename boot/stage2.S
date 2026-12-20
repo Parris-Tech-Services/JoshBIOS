@@ -134,10 +134,10 @@ collect_e820:
     cmpw $20, %cx
     jb 4f
     incw e820_count
-    cmpw $128, e820_count
-    jae 2f
     testl %ebx, %ebx
     jz 2f
+    cmpw $128, e820_count
+    jae 4f
     addw $24, %di
     jmp 1b
 2:
@@ -443,6 +443,7 @@ enter_long_mode:
 
 .code64
 long_mode_entry:
+    cld
     movw $0x10, %ax
     movw %ax, %ds
     movw %ax, %es

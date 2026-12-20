@@ -35,3 +35,9 @@ typedef struct __attribute__((packed)) {
 This is deliberately small. It proves that the bootloader and kernel communicate through a versioned contract rather than hidden assumptions.
 
 The 32-bit EAX convention is not the x86-64 handoff. The old planned ABI growth is superseded by the actual canonical wire specification linked above.
+
+## Phase 0 producer responsibilities
+
+The canonical contract defines optional extension bits 6–15 and required extension bits 16–31. ABI 0.1 emits only defined presence flags. E820/EFI maps must not silently truncate or wrap; live bootstrap metadata, stacks and page tables stay reserved until kernel ownership. BIOS low memory is outside the PMM allocation range; UEFI loader data is conservatively reserved. No new wire fields are invented. EFI system-table, portable boot-device identity, entropy, modules, health and security fields are deferred versioned extensions.
+
+JOSHBOOT_SOURCE and JOSHUEFI_SOURCE identify the loader source revision at entry; dirty builds are explicitly marked. Artifact SHA-256 is a separate identity, recorded with the kernel and reference firmware. The canonical specification defines failure codes and recovery responsibility. Preserve raw serial logs; BIOS errors halt or use configured fallback, UEFI errors return before handoff. Never treat a missing boot marker as successful. Physical firmware remains outside this acceptance.

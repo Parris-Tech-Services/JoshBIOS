@@ -1,3 +1,4 @@
+#include "build_identity.h"
 #include "elf64.h"
 #include "protocol.h"
 #include "core/block.h"
@@ -697,6 +698,7 @@ int stage2_pm_main(void) {
     josh_boot_config_t *active_config = 0;
 
     serial_init();
+    serial_write("JOSHBOOT_SOURCE=" JOSH_SOURCE_REVISION "\n");
 
     if (!cpu_has_long_mode()) {
         serial_write("JOSHBOOT_ERROR_CPU_LONG_MODE\n");
