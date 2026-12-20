@@ -2,6 +2,17 @@ name: Coreboot QEMU Integration
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/coreboot-qemu.yml'
+      - 'firmware/coreboot/**'
+      - 'tools/firmware_timing.py'
+      - 'tests/test_firmware_timing.py'
+
+concurrency:
+  group: coreboot-qemu-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -36,7 +47,10 @@ jobs:
         run: make bridge-image
 
       - name: Build pinned coreboot QEMU firmware
-        run: bash firmware/coreboot/build-qemu.sh
+        run: |
+          set -o pipefail
+          mkdir -p build
+          bash firmware/coreboot/build-qemu.sh 2>&1 | tee build/coreboot-build.log
 
       - name: Verify Compaq 610 chipset support exists upstream
         run: bash firmware/coreboot/compaq610/check-upstream.sh build/coreboot-src
@@ -68,6 +82,7 @@ jobs:
             build/coreboot-qemu.rom
             build/coreboot-qemu.rom.sha256
             build/coreboot-boot.log
+            build/coreboot-build.log
             build/coreboot-cbfs.txt
             build/vga-optionrom.sha256
             build/kernel-commit.txt
