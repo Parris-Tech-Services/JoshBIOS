@@ -20,6 +20,10 @@ ASFLAGS := -m32 -ffreestanding -fno-pie
 HOST_CFLAGS := -std=c11 -O2 -Wall -Wextra -Werror
 UEFI_CFLAGS := --target=x86_64-pc-win32-coff -std=c11 -ffreestanding -fshort-wchar -mno-red-zone -fno-stack-protector -fno-builtin -Wall -Wextra -Werror -O2 -Iboot -Iboot/core
 
+# Acceptance harness may explicitly pin the reference BIOS ROM.
+QEMU_BIOS ?=
+QEMU_BIOS_ARG = $(if $(strip $(QEMU_BIOS)),-bios "$(QEMU_BIOS)",)
+
 OVMF_CODE ?= $(firstword $(wildcard /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_CODE.fd))
 OVMF_VARS ?= $(firstword $(wildcard /usr/share/OVMF/OVMF_VARS_4M.fd /usr/share/OVMF/OVMF_VARS.fd))
 
@@ -167,7 +171,7 @@ bridge-image: $(BUILD)/stage1.bin $(BUILD)/stage2.bin $(BUILD)/josh-healthctl
 	@echo "JoshBootloader FAT32 + JoshOS bridge image ready: $(BRIDGE_IMAGE)"
 
 bridge-smoke: bridge-image
-	@set -e; rm -f $(BUILD)/bridge.log; 	  status=0; 	  timeout 15s qemu-system-x86_64 	    -machine pc -m 256M -nic user,model=e1000 	    -drive format=raw,file=$(BRIDGE_IMAGE) 	    -display none -serial stdio -monitor none -no-reboot 	    > $(BUILD)/bridge.log 2>&1 || status=$$?; 	  test $$status -eq 0 -o $$status -eq 124; 	  grep -q JOSHBOOT_CPU_LONG_MODE_OK $(BUILD)/bridge.log; 	  grep -q JOSHBOOT_PARTITION_OK $(BUILD)/bridge.log; 	  grep -q JOSHBOOT_FAT32_OK $(BUILD)/bridge.log; 	  grep -q JOSHBOOT_CONFIG_OK $(BUILD)/bridge.log; 	  grep -q JOSHBOOT_KERNEL_PATH_OK $(BUILD)/bridge.log; 	  grep -q JOSHBOOT_KERNEL_FILE_LOADED $(BUILD)/bridge.log; 	  grep -q JOSHBOOT_ELF64_DETECTED $(BUILD)/bridge.log; 	  grep -q JOSHBOOT_HANDOFF_READY $(BUILD)/bridge.log; 	  grep -q JOSHOS_KERNEL_ENTERED $(BUILD)/bridge.log; 	  grep -q JOSHOS_BOOT_ADAPTER_OK $(BUILD)/bridge.log; 	  grep -q JOSHOS_RSDP_OK $(BUILD)/bridge.log; 	  grep -q JOSHOS_SMBIOS_OK $(BUILD)/bridge.log; 	  grep -q JOSHOS_CMDLINE_OK $(BUILD)/bridge.log; 	  grep -q JOSHOS_PAGING_OWNED_OK $(BUILD)/bridge.log; 	  grep -q JOSHOS_BOOT_OK $(BUILD)/bridge.log; 	  echo "JoshBootloader FAT32 -> JoshOS QEMU bridge smoke test passed."
+	@set -e; rm -f $(BUILD)/bridge.log; 	  status=0; 	  timeout 15s qemu-system-x86_64 	    -machine pc -m 256M -nic user,model=e1000 $(QEMU_BIOS_ARG) 	    -drive format=raw,file=$(BRIDGE_IMAGE) 	    -display none -serial stdio -monitor none -no-reboot 	    > $(BUILD)/bridge.log 2>&1 || status=$$?; 	  test $$status -eq 0 -o $$status -eq 124; 	  grep -q JOSHBOOT_CPU_LONG_MODE_OK $(BUILD)/bridge.log; 	  grep -q JOSHBOOT_PARTITION_OK $(BUILD)/bridge.log; 	  grep -q JOSHBOOT_FAT32_OK $(BUILD)/bridge.log; 	  grep -q JOSHBOOT_CONFIG_OK $(BUILD)/bridge.log; 	  grep -q JOSHBOOT_KERNEL_PATH_OK $(BUILD)/bridge.log; 	  grep -q JOSHBOOT_KERNEL_FILE_LOADED $(BUILD)/bridge.log; 	  grep -q JOSHBOOT_ELF64_DETECTED $(BUILD)/bridge.log; 	  grep -q JOSHBOOT_HANDOFF_READY $(BUILD)/bridge.log; 	  grep -q JOSHOS_KERNEL_ENTERED $(BUILD)/bridge.log; 	  grep -q JOSHOS_BOOT_ADAPTER_OK $(BUILD)/bridge.log; 	  grep -q JOSHOS_RSDP_OK $(BUILD)/bridge.log; 	  grep -q JOSHOS_SMBIOS_OK $(BUILD)/bridge.log; 	  grep -q JOSHOS_CMDLINE_OK $(BUILD)/bridge.log; 	  grep -q JOSHOS_PAGING_OWNED_OK $(BUILD)/bridge.log; 	  grep -q JOSHOS_BOOT_OK $(BUILD)/bridge.log; 	  echo "JoshBootloader FAT32 -> JoshOS QEMU bridge smoke test passed."
 
 bridge-config-fail-smoke: bridge-image
 	cp $(BRIDGE_IMAGE) $(BAD_CONFIG_IMAGE)
@@ -182,7 +186,7 @@ bridge-config-fail-smoke: bridge-image
 	@set -e; rm -f $(BUILD)/bad-config.log; \
 	  status=0; \
 	  timeout 10s qemu-system-x86_64 \
-	    -machine pc -m 256M -nic user,model=e1000 \
+	    -machine pc -m 256M -nic user,model=e1000 $(QEMU_BIOS_ARG) \
 	    -drive format=raw,file=$(BAD_CONFIG_IMAGE) \
 	    -display none -serial stdio -monitor none -no-reboot \
 	    > $(BUILD)/bad-config.log 2>&1 || status=$$?; \
@@ -202,7 +206,7 @@ bridge-rollback-smoke: bridge-image $(BUILD)/josh-healthctl
 	    log="$(BUILD)/rollback-$$attempt.log"; \
 	    status=0; \
 	    timeout 15s qemu-system-x86_64 \
-	      -machine pc -m 256M -nic user,model=e1000 \
+	      -machine pc -m 256M -nic user,model=e1000 $(QEMU_BIOS_ARG) \
 	      -drive format=raw,file=$(ROLLBACK_IMAGE) \
 	      -display none -serial stdio -monitor none -no-reboot \
 	      > "$$log" 2>&1 || status=$$?; \
@@ -213,7 +217,7 @@ bridge-rollback-smoke: bridge-image $(BUILD)/josh-healthctl
 	  done
 	@set -e; status=0; \
 	  timeout 15s qemu-system-x86_64 \
-	    -machine pc -m 256M -nic user,model=e1000 \
+	    -machine pc -m 256M -nic user,model=e1000 $(QEMU_BIOS_ARG) \
 	    -drive format=raw,file=$(ROLLBACK_IMAGE) \
 	    -display none -serial stdio -monitor none -no-reboot \
 	    > $(BUILD)/rollback-4.log 2>&1 || status=$$?; \
@@ -234,7 +238,7 @@ bridge-recovery-smoke: bridge-image
 	@set -e; rm -f $(BUILD)/recovery.log; \
 	  status=0; \
 	  timeout 15s qemu-system-x86_64 \
-	    -machine pc -m 256M -nic user,model=e1000 \
+	    -machine pc -m 256M -nic user,model=e1000 $(QEMU_BIOS_ARG) \
 	    -drive format=raw,file=$(RECOVERY_IMAGE) \
 	    -display none -serial stdio -monitor none -no-reboot \
 	    > $(BUILD)/recovery.log 2>&1 || status=$$?; \

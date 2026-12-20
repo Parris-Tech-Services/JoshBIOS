@@ -49,6 +49,11 @@ jobs:
           git -C joshos rev-parse HEAD > abi-evidence/kernel-source.txt
           sha256sum joshos/kernel/bin/kernel > abi-evidence/kernel.sha256
           sha256sum /usr/share/OVMF/OVMF_CODE_4M.fd > abi-evidence/uefi-firmware.sha256
+          bios=/usr/share/seabios/bios-256k.bin
+          if [ ! -s "$bios" ]; then bios=/usr/share/qemu/bios-256k.bin; fi
+          test -s "$bios"
+          echo "QEMU_BIOS=$bios" >> "$GITHUB_ENV"
+          sha256sum "$bios" > abi-evidence/bios-firmware.sha256
           dpkg-query -W seabios qemu-system-x86 ovmf > abi-evidence/reference-firmware-packages.txt
       - name: Host and legacy/UEFI boot acceptance
         run: |
@@ -57,6 +62,12 @@ jobs:
           make bridge-smoke
           make uefi-smoke
           sha256sum -c abi-evidence/kernel.sha256
+          mcopy -i 'build/joshbios-joshos.img@@1048576' ::/BOOT/JOSH/KERNEL.ELF abi-evidence/bios-kernel.elf
+          mcopy -i build/joshuefi.img ::/EFI/JOSH/KERNEL.ELF abi-evidence/uefi-kernel.elf
+          cmp joshos/kernel/bin/kernel abi-evidence/bios-kernel.elf
+          cmp joshos/kernel/bin/kernel abi-evidence/uefi-kernel.elf
+          sha256sum abi-evidence/bios-kernel.elf abi-evidence/uefi-kernel.elf > abi-evidence/media-kernels.sha256
+          rm abi-evidence/bios-kernel.elf abi-evidence/uefi-kernel.elf
           cp build/bridge.log abi-evidence/josh-bios.log
           cp build/uefi.log abi-evidence/josh-uefi.log
           tr -d '\r' < build/bridge.log > abi-evidence/bios.txt
