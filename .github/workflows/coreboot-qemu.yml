@@ -101,7 +101,24 @@ jobs:
       - name: Boot coreboot failure and recovery fixtures
         run: |
           set -euo pipefail
-          make bridge-config-fail-smoke bridge-recovery-smoke
+          mkdir -p build
+          # Build clean fixture images here. The legacy smoke targets boot the
+          # images they create, which consumes the recovery/health state before
+          # the coreboot run. Those targets still run in the build-and-boot lane.
+          cp build/joshbios-joshos.img build/joshbios-bad-config-coreboot.img
+          printf '%s\n' \
+            'version=99' \
+            'default=josh' \
+            'timeout=3' \
+            'entry=josh' \
+            'name=Josh OS' \
+            'kernel=/boot/josh/kernel.elf' > build/BAD.CFG
+          mcopy -o -i "build/joshbios-bad-config-coreboot.img@@1048576" \
+            build/BAD.CFG ::/BOOT/JOSH/BOOT.CFG
+
+          cp build/joshbios-joshos.img build/joshbios-recovery-coreboot.img
+          mdel -i "build/joshbios-recovery-coreboot.img@@1048576" ::/BOOT/JOSH/KERNEL.ELF
+          mdel -i "build/joshbios-recovery-coreboot.img@@1048576" ::/BOOT/JOSH/KRNLPREV.ELF
 
           run_coreboot_fixture() {
             local name="$1"
@@ -131,14 +148,14 @@ jobs:
             echo "coreboot fixture $name passed"
           }
 
-          run_coreboot_fixture config-fail build/joshbios-bad-config.img 30 \
+          run_coreboot_fixture config-fail build/joshbios-bad-config-coreboot.img 30 \
             JOSHBOOT_ERROR_CONFIG_PARSE JOSHBOOT_ERROR_FILESYSTEM_LOAD
           if grep -q JOSHOS_BOOT_OK build/coreboot-fixture-config-fail.log; then
             echo "malformed config unexpectedly booted the kernel" >&2
             exit 1
           fi
 
-          run_coreboot_fixture recovery build/joshbios-recovery.img 30 \
+          run_coreboot_fixture recovery build/joshbios-recovery-coreboot.img 30 \
             JOSHBOOT_FALLBACK_PREVIOUS JOSHBOOT_FALLBACK_RECOVERY \
             JOSHBOOT_SLOT_RECOVERY JOSHOS_BOOT_OK
 
@@ -171,7 +188,5 @@ jobs:
             build/firmware-timings.json
             build/coreboot-fixture-*.log
             build/seabios-fixture-*.log
-            build/bad-config.log
-            build/recovery.log
           if-no-files-found: error
           retention-days: 3
