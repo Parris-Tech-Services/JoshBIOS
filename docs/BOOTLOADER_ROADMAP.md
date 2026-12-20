@@ -372,8 +372,10 @@ malformed config, corrupt-current-kernel fallback and all-corrupt kernels in
 [CI run 50593009404](https://github.com/Parris-Tech-Services/JoshBIOS/actions/runs/50593009404).
 Multiple RAM sizes (128 and 512 MiB) and a distinct 640x480 VBE mode are
 exercised on the legacy path by `tests/phase1_legacy_matrix.py`, using an
-isolated test-only stage2 build. The UEFI adapter is currently exercised at
-256 MiB with the default OVMF GOP; a multi-size UEFI matrix remains open.
+isolated test-only stage2 build. The UEFI adapter exercises 128, 256 and
+512 MiB through `make uefi-memory-matrix-smoke`; the default OVMF GOP provides
+a single framebuffer size, so a distinct UEFI framebuffer-size matrix remains
+open.
 
 ## Integration contract
 
