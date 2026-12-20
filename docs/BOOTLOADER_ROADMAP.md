@@ -46,7 +46,7 @@ Keep it as:
 - minimal loader smoke target;
 - fallback way to isolate bootloader bugs from kernel bugs.
 
-Rename/document it clearly as a **test payload**, never the canonical Josh kernel.
+Rename/document it clearly as a **test payload**, never the canonical Josh kernel. The raw unpartitioned regression path returns its historical 16-byte v1 record in EAX and does not require long mode. Native boot always uses the partitioned FAT32 path and ABI 0.1. CI requires JOSHBOOT_REGRESSION32_HANDOFF plus the local payload's boot-info and boot-success markers.
 
 ---
 
@@ -90,9 +90,13 @@ Must correctly:
 - [x] honour alignment;
 - [x] track loaded physical/virtual ranges;
 - [x] expose entry point;
-- [ ] **UN-20261024-025-0093** reject unsupported relocation models explicitly.
+- [x] **UN-20261024-025-0093** reject unsupported relocation models explicitly — [host fixtures and real FAT32/QEMU matrix](https://github.com/Parris-Tech-Services/JoshBIOS/actions/runs/50585613987).
 
 Add host-side parser tests and malformed-image fixtures.
+
+The supported executable model is fixed-address, fully linked x86-64 ET_EXEC. Reject ET_DYN (including static PIE), ET_REL, PT_DYNAMIC, PT_INTERP, and allocated REL/RELA/RELR sections; sectionless executable images and nonallocated relocation/debug records remain valid. No dynamic linker, interpreter, load bias or runtime relocations are implemented. Validate table bounds before reading section/program headers. Legacy BIOS validates the full destination against usable E820 memory and prohibits overlap with the staged ELF before copying any segment. A rejected candidate may select only another configured, validated fallback; if none exists, halt without handoff.
+
+The Phase 1 acceptance matrix runs real mutated ELF candidates inside disposable FAT32 disks, with required rejection/fallback markers and no handoff on exhausted candidates. It also tests multiple RAM sizes and a distinct 640x480 VBE mode using an isolated test-only stage2 build. The normal firmware mode-selection policy is unchanged.
 
 ---
 
@@ -104,7 +108,7 @@ Add host-side parser tests and malformed-image fixtures.
 - [x] install temporary GDT;
 - [x] establish known stack;
 - [x] establish known register contract;
-- [ ] **UN-20261024-025-0107** jump to canonical kernel entry.
+- [x] **UN-20261024-025-0107** jump to canonical kernel entry — [verified handoff](https://github.com/Parris-Tech-Services/JoshBIOS/actions/runs/50585613987).
 
 Document exact machine state at hand-off.
 
@@ -118,19 +122,7 @@ Do not rely on accidental register values.
 
 Implement the versioned contract documented in JoshOS `docs/BOOT_ABI.md`.
 
-Initial fields:
-
-- ABI version;
-- memory map;
-- framebuffer;
-- ACPI RSDP;
-- SMBIOS;
-- boot device;
-- command line;
-- modules/initrd;
-- entropy;
-- boot health;
-- firmware security state.
+The frozen [ABI 0.1 contract](https://github.com/joshuaparris-max/JoshOS/blob/main/docs/BOOT_ABI.md) defines the exact wire fields: version/size/flags, memory map, framebuffer, kernel bounds/entry, firmware type, legacy boot-drive byte, optional ACPI RSDP, SMBIOS, command line and loader name. Modules/initrd, entropy, health, security and portable boot-device identity are deferred versioned extensions, not existing fields.
 
 The bootloader constructs it; the kernel validates it.
 
@@ -554,3 +546,10 @@ JOSHOS_BOOT_OK
 This verifies that the current legacy-BIOS QEMU path checks the CPU before entering long mode and that the ACPI RSDP and SMBIOS pointers discovered by JoshBootloader survive the Josh Boot Protocol hand-off into the canonical JoshOS kernel.
 
 This is QEMU evidence, not physical-hardware support.
+
+## Verified Phase 1 acceptance — 20 December 2026
+
+- [Merged PR #9](https://github.com/Parris-Tech-Services/JoshBIOS/pull/9); implementation main commit `924c5626ddc7355fd51fe55dda65b35b4803945b`. The merged tree is identical to the tested candidate tree `c728918ec4bbfe026a83648c4c8adf58aaa48fa5`.
+- [Full producer CI PASS](https://github.com/Parris-Tech-Services/JoshBIOS/actions/runs/50585613987); [raw logs, hashes and matrix JSON](https://github.com/Parris-Tech-Services/JoshBIOS/actions/runs/50585613987/artifacts/17349513262). Canonical kernel source `40272438c3153a026efaccfe1559ab31dcb9a6b4`; SHA-256 `5249baca895e1499092cde77c3ec49296fa32f4f7a51f61e641aa0da71d75dfb`. Both BIOS and UEFI handoff, independent Limine BIOS with the identical kernel, and local 32-bit regression passed. The latter uses its own 16-byte historical ABI, never the canonical x86-64 record.
+- 14/14 additional QEMU cases passed: 128 and 512 MiB (the normal tests also use 256 MiB), normal 1024×768 and isolated 640×480 VBE, missing/corrupt/staging-overlap current kernel, ET_DYN/ET_REL/PT_DYNAMIC/PT_INTERP/allocated relocation current kernel, and exhausted unsupported/missing/corrupt candidates. Valid fallback slots booted; all exhausted candidates halted before handoff. All 14 raw log hashes independently checked against matrix JSON.
+- Existing malformed configuration, persistent previous-good rollback, BIOS recovery, UEFI recovery and shared ABI checks passed. GPT discovery remains host-tested, MBR is the live legacy integration path. Physical firmware and actual hardware acceptance remain separate. No runtime ELF relocator or dynamic linker is claimed.

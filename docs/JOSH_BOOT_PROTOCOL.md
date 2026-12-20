@@ -1,8 +1,6 @@
 # Josh Boot Protocol — bootloader-side plan
 
-The canonical specification direction lives with the Josh kernel in:
-
-- `joshuaparris-max/JoshOS/docs/BOOT_ABI.md`
+The canonical frozen experimental ABI 0.1 specification lives with the Josh kernel in [JoshOS/docs/BOOT_ABI.md](https://github.com/joshuaparris-max/JoshOS/blob/main/docs/BOOT_ABI.md). This repository owns the producer, not a separate specification. See [producer ownership and historical ABI distinction](BOOT_ABI.md).
 
 This document records the bootloader implementation responsibilities.
 
@@ -12,18 +10,9 @@ JoshBootloader must not make the kernel depend on BIOS, UEFI, coreboot or any on
 
 Firmware-specific information is converted into a common versioned structure before kernel entry.
 
-## Current UEFI scaffold
+## Current UEFI implementation
 
-As of 18 September 2026, the UEFI path has crossed its first executable milestone:
-
-- `boot/uefi/main.c` builds as an x86-64 PE32+ EFI application;
-- the build creates a FAT removable-media image containing `EFI/BOOT/BOOTX64.EFI`;
-- GitHub Actions boots that image under QEMU/OVMF;
-- the test requires the serial marker `JOSHUEFI_ENTRY_OK`.
-
-Status: **tested scaffold**.
-
-This does not yet mean JoshBootloader can boot Josh OS through UEFI. GOP discovery, `GetMemoryMap`, ACPI/SMBIOS table capture, filesystem/kernel loading, `ExitBootServices`, Josh Boot Protocol construction and JoshOS kernel entry are still unimplemented on this path.
+The original September entry-only scaffold has been superseded. [UEFI main](../boot/uefi/main.c) now loads ELF64, captures GOP and the memory map, fills ABI 0.1 metadata, exits boot services and transfers through [the x86-64 handoff stub](../boot/uefi/handoff.S). [Bootloader CI](https://github.com/Parris-Tech-Services/JoshBIOS/actions/runs/50580925785) passed the UEFI and recovery steps. The full pinned cross-repository conformance matrix and physical hardware acceptance are still separate gates.
 
 ## Bootloader implementation modules
 
@@ -98,11 +87,11 @@ Translate:
 
 Translate:
 
-- protocols/device handles → common boot device abstraction;
+- protocols/device handles → local boot-device discovery (ABI 0.1 has no portable UEFI device identity);
 - GOP → common framebuffer;
 - GetMemoryMap → common memory map;
 - configuration tables → ACPI/SMBIOS;
-- RNG protocol when available → entropy.
+- RNG/entropy is deferred: no entropy field exists in ABI 0.1.
 
 Capture the final memory map and perform `ExitBootServices` correctly before transferring control.
 
@@ -117,7 +106,7 @@ During transition:
 5. compare normalised memory/framebuffer data.
 6. only then make JoshBootloader a default development path.
 
-## Conformance tests
+## Remaining conformance tests (P0.08–P0.15)
 
 Create fixtures for:
 
@@ -128,7 +117,7 @@ Create fixtures for:
 - invalid sizes;
 - overlapping memory entries;
 - invalid framebuffer pitch;
-- zero entropy;
+- absent optional fields;
 - unsupported major version.
 
 Both kernel and bootloader should test against the same fixture definitions where practical.

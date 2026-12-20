@@ -1,0 +1,115 @@
+name: Boot ABI producer conformance
+
+on:
+  pull_request:
+    paths:
+      - 'boot/**'
+      - 'Makefile'
+      - 'tests/**'
+      - '.github/workflows/boot-abi.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'boot/**'
+      - 'Makefile'
+      - 'tests/**'
+      - '.github/workflows/boot-abi.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  producer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Checkout canonical consumer
+        uses: actions/checkout@v5
+        with:
+          repository: joshuaparris-max/JoshOS
+          ref: main
+          path: joshos
+          persist-credentials: false
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld gcc make qemu-system-x86 ovmf mtools curl git xorriso
+      - name: Check both wire definitions and common fixtures
+        run: python3 joshos/kernel/tests/check_boot_wire.py .
+      - name: Build one kernel and record provenance
+        run: |
+          make -C joshos
+          mkdir -p abi-evidence
+          git rev-parse HEAD > abi-evidence/loader-source.txt
+          git -C joshos rev-parse HEAD > abi-evidence/kernel-source.txt
+          sha256sum joshos/kernel/bin/kernel > abi-evidence/kernel.sha256
+          sha256sum /usr/share/OVMF/OVMF_CODE_4M.fd > abi-evidence/uefi-firmware.sha256
+          bios=/usr/share/seabios/bios-256k.bin
+          if [ ! -s "$bios" ]; then bios=/usr/share/qemu/bios-256k.bin; fi
+          test -s "$bios"
+          echo "QEMU_BIOS=$bios" >> "$GITHUB_ENV"
+          sha256sum "$bios" > abi-evidence/bios-firmware.sha256
+          dpkg-query -W seabios qemu-system-x86 ovmf > abi-evidence/reference-firmware-packages.txt
+      - name: Preserve independent Limine and local regression paths
+        run: |
+          set -euo pipefail
+          make -C joshos smoke
+          sha256sum -c abi-evidence/kernel.sha256
+          xorriso -osirrox on -indev joshos/JoshOS-0.1-x86_64.iso -extract /boot/kernel abi-evidence/limine-kernel.elf
+          cmp joshos/kernel/bin/kernel abi-evidence/limine-kernel.elf
+          sha256sum abi-evidence/limine-kernel.elf > abi-evidence/limine-kernel.sha256
+          rm abi-evidence/limine-kernel.elf
+          cp joshos/boot.log abi-evidence/limine-bios.log
+          tr -d '\r' < abi-evidence/limine-bios.log > abi-evidence/limine-bios.txt
+          grep -Fx "JOSHOS_KERNEL_SOURCE=$(cat abi-evidence/kernel-source.txt)" abi-evidence/limine-bios.txt
+          grep -Fx JOSHOS_BOOT_LOADER=Limine abi-evidence/limine-bios.txt
+          grep -Fx JOSHOS_BOOT_OK abi-evidence/limine-bios.txt
+          make smoke
+      - name: Host and legacy/UEFI boot acceptance
+        run: |
+          set -euo pipefail
+          make host-tests
+          make bridge-smoke
+          make uefi-smoke
+          sha256sum -c abi-evidence/kernel.sha256
+          mcopy -i 'build/joshbios-joshos.img@@1048576' ::/BOOT/JOSH/KERNEL.ELF abi-evidence/bios-kernel.elf
+          mcopy -i build/joshuefi.img ::/EFI/JOSH/KERNEL.ELF abi-evidence/uefi-kernel.elf
+          cmp joshos/kernel/bin/kernel abi-evidence/bios-kernel.elf
+          cmp joshos/kernel/bin/kernel abi-evidence/uefi-kernel.elf
+          sha256sum abi-evidence/bios-kernel.elf abi-evidence/uefi-kernel.elf > abi-evidence/media-kernels.sha256
+          rm abi-evidence/bios-kernel.elf abi-evidence/uefi-kernel.elf
+          cp build/bridge.log abi-evidence/josh-bios.log
+          cp build/uefi.log abi-evidence/josh-uefi.log
+          tr -d '\r' < build/bridge.log > abi-evidence/bios.txt
+          tr -d '\r' < build/uefi.log > abi-evidence/uefi.txt
+          grep -Fx "JOSHBOOT_SOURCE=$(cat abi-evidence/loader-source.txt)" abi-evidence/bios.txt
+          grep -Fx "JOSHUEFI_SOURCE=$(cat abi-evidence/loader-source.txt)" abi-evidence/uefi.txt
+          for log in abi-evidence/bios.txt abi-evidence/uefi.txt; do
+            grep -Fx "JOSHOS_KERNEL_SOURCE=$(cat abi-evidence/kernel-source.txt)" "$log"
+            grep -Fx JOSHOS_BOOT_ABI_SNAPSHOT_OK "$log"
+            grep -Fx JOSHOS_BOOT_OK "$log"
+          done
+          grep -Fx 'JOSHOS_BOOT_LOADER=JoshBootloader BIOS' abi-evidence/bios.txt
+          grep -Fx 'JOSHOS_BOOT_LOADER=JoshBootloader UEFI' abi-evidence/uefi.txt
+          sha256sum build/stage2.bin build/BOOTX64.EFI build/joshbios-joshos.img build/joshuefi.img > abi-evidence/producer-artifacts.sha256
+      - name: Negative configuration and recovery tests
+        run: |
+          make bridge-config-fail-smoke
+          make bridge-rollback-smoke
+          make bridge-recovery-smoke
+          make uefi-recovery-smoke
+      - name: Phase 1 legacy integration and relocation rejection matrix
+        run: python3 tests/phase1_legacy_matrix.py --kernel joshos/kernel/bin/kernel --evidence abi-evidence/phase1
+      - name: Retain evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: producer-abi-conformance
+          path: |
+            abi-evidence/
+            build/*.log
+          if-no-files-found: warn

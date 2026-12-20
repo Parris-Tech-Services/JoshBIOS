@@ -1,3 +1,4 @@
+#include "build_identity.h"
 #include "efi.h"
 #include "../elf64.h"
 #include "../protocol.h"
@@ -154,12 +155,16 @@ static EFI_STATUS load_files(EFI_HANDLE image,EFI_SYSTEM_TABLE*st,josh_boot_conf
                 s=read_file(st->BootServices,root,path,&candidate_image,&candidate_size);
                 if(!EFI_ERROR(s)){
                     JoshElf64Summary check;
-                    if(josh_elf64_validate(candidate_image,candidate_size,&check)==JOSH_ELF64_OK){
+                    JoshElf64Status elf_status=josh_elf64_validate(candidate_image,candidate_size,&check);
+                    if(elf_status==JOSH_ELF64_OK){
                         *kernel=candidate_image;*kernel_size=candidate_size;
                         root->Close(root);
                         serial_write("JOSHUEFI_KERNEL_FILE_LOADED\r\n");
                         return EFI_SUCCESS;
                     }
+                    if(elf_status==JOSH_ELF64_ERR_RELOCATION_MODEL)serial_write("JOSHUEFI_REJECT_RELOCATION_MODEL\r\n");
+                    else serial_write("JOSHUEFI_REJECT_ELF64\r\n");
+                    serial_write(josh_elf64_status_string(elf_status));serial_write("\r\n");
                     st->BootServices->FreePool(candidate_image);
                 }
             }
@@ -213,8 +218,8 @@ static uint64_t find_table(EFI_SYSTEM_TABLE*st,const EFI_GUID*a,const EFI_GUID*b
 static uint32_t map_type(uint32_t t){if(t==EfiConventionalMemory)return JOSH_MEMORY_USABLE;if(t==EfiACPIReclaimMemory)return JOSH_MEMORY_ACPI_RECLAIMABLE;if(t==EfiACPIMemoryNVS)return JOSH_MEMORY_ACPI_NVS;if(t==EfiUnusableMemory)return JOSH_MEMORY_BAD;return JOSH_MEMORY_RESERVED;}
 
 static EFI_STATUS capture_map(EFI_BOOT_SERVICES*bs,EFI_MEMORY_DESCRIPTOR*raw,UINTN cap,uefi_metadata_t*m,UINTN*key){
-    UINTN size=cap,ds=0;uint32_t dv=0;EFI_STATUS s=bs->GetMemoryMap(&size,raw,key,&ds,&dv);(void)dv;if(EFI_ERROR(s)||ds<sizeof(EFI_MEMORY_DESCRIPTOR))return s;
-    uint32_t n=0;for(UINTN off=0;off+ds<=size;off+=ds){EFI_MEMORY_DESCRIPTOR*d=(EFI_MEMORY_DESCRIPTOR*)((uint8_t*)raw+off);if(!d->NumberOfPages)continue;if(n>=JOSH_BOOT_MAX_MEMORY_ENTRIES)return EFI_OUT_OF_RESOURCES;JoshMemoryMapEntry*o=&m->memory_map[n++];o->base=d->PhysicalStart;o->length=d->NumberOfPages*PAGE_SIZE;o->type=map_type(d->Type);o->flags=0;}m->info.memory_map_entries=n;serial_write("JOSHUEFI_MEMORY_MAP_OK\r\n");return EFI_SUCCESS;
+    UINTN size=cap,ds=0;uint32_t dv=0;EFI_STATUS s=bs->GetMemoryMap(&size,raw,key,&ds,&dv);(void)dv;if(EFI_ERROR(s))return s;if(ds<sizeof(EFI_MEMORY_DESCRIPTOR)||size>cap||size%ds)return EFI_DEVICE_ERROR;
+    uint32_t n=0;for(UINTN off=0;off+ds<=size;off+=ds){EFI_MEMORY_DESCRIPTOR*d=(EFI_MEMORY_DESCRIPTOR*)((uint8_t*)raw+off);if(!d->NumberOfPages)continue;if(d->NumberOfPages>UINT64_MAX/PAGE_SIZE||d->PhysicalStart>UINT64_MAX-d->NumberOfPages*PAGE_SIZE)return EFI_DEVICE_ERROR;if(n>=JOSH_BOOT_MAX_MEMORY_ENTRIES)return EFI_OUT_OF_RESOURCES;JoshMemoryMapEntry*o=&m->memory_map[n++];o->base=d->PhysicalStart;o->length=d->NumberOfPages*PAGE_SIZE;o->type=map_type(d->Type);o->flags=0;}m->info.memory_map_entries=n;serial_write("JOSHUEFI_MEMORY_MAP_OK\r\n");return EFI_SUCCESS;
 }
 
 static uint64_t*pt_alloc(page_table_pool_t*p){if(!p||p->cursor>=p->end)return 0;uint64_t*r=p->cursor;p->cursor+=PAGE_SIZE/sizeof(uint64_t);memzero(r,PAGE_SIZE);return r;}
@@ -246,7 +251,7 @@ static void fill_meta(uefi_metadata_t*m,EFI_SYSTEM_TABLE*st,const JoshElf64Summa
 }
 
 EFI_STATUS efi_main(EFI_HANDLE image,EFI_SYSTEM_TABLE*st){
-    serial_init();serial_write("JOSHUEFI_ENTRY_OK\r\n");if(!st||!st->BootServices)return EFI_INVALID_PARAMETER;EFI_BOOT_SERVICES*bs=st->BootServices;
+    serial_init();serial_write("JOSHUEFI_ENTRY_OK\r\n");serial_write("JOSHUEFI_SOURCE=" JOSH_SOURCE_REVISION "\r\n");if(!st||!st->BootServices)return EFI_INVALID_PARAMETER;EFI_BOOT_SERVICES*bs=st->BootServices;
     josh_boot_config_t cfg;VOID*ki=0;UINTN kis=0;EFI_LOADED_IMAGE_PROTOCOL*li=0;EFI_STATUS s=load_files(image,st,&cfg,&ki,&kis,&li);
     if(EFI_ERROR(s)){serial_write("JOSHUEFI_ERROR_FILESYSTEM\r\n");return s;}
     if(!li||(uint64_t)(uintptr_t)li->ImageBase+li->ImageSize>UINT64_C(0x100000000)){serial_write("JOSHUEFI_ERROR_IMAGE_ABOVE_4G\r\n");return EFI_UNSUPPORTED;}
@@ -256,6 +261,6 @@ EFI_STATUS efi_main(EFI_HANDLE image,EFI_SYSTEM_TABLE*st){
     uint64_t root,stack;s=build_tables(bs,kp,&sum,&root,&stack);if(EFI_ERROR(s)){serial_write("JOSHUEFI_ERROR_PAGING\r\n");return s;}
     UINTN need=0,key=0,ds=0;uint32_t dv=0;s=bs->GetMemoryMap(&need,0,&key,&ds,&dv);if(s!=EFI_BUFFER_TOO_SMALL||ds<sizeof(EFI_MEMORY_DESCRIPTOR))return EFI_DEVICE_ERROR;
     need+=ds*RAW_MAP_EXTRA_DESCRIPTORS;EFI_PHYSICAL_ADDRESS ra;s=alloc_low(bs,(UINTN)pages_for(need),&ra);if(EFI_ERROR(s))return s;UINTN cap=(UINTN)(pages_for(need)*PAGE_SIZE);EFI_MEMORY_DESCRIPTOR*raw=(EFI_MEMORY_DESCRIPTOR*)(uintptr_t)ra;
-    for(unsigned a=0;a<3;a++){s=capture_map(bs,raw,cap,m,&key);if(EFI_ERROR(s))return s;s=bs->ExitBootServices(image,key);if(!EFI_ERROR(s))break;if(a==2){serial_write("JOSHUEFI_ERROR_EXIT_BOOT_SERVICES\r\n");return s;}}
+    for(unsigned a=0;a<3;a++){s=capture_map(bs,raw,cap,m,&key);if(EFI_ERROR(s)){serial_write("JOSHUEFI_ERROR_MEMORY_MAP\r\n");return s;}s=bs->ExitBootServices(image,key);if(!EFI_ERROR(s))break;if(a==2){serial_write("JOSHUEFI_ERROR_EXIT_BOOT_SERVICES\r\n");return s;}}
     serial_write("JOSHUEFI_EXIT_BOOT_SERVICES_OK\r\n");serial_write("JOSHUEFI_HANDOFF_READY\r\n");josh_uefi_handoff(root,stack,sum.entry,&m->info);for(;;)__asm__ volatile("cli; hlt");
 }

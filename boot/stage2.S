@@ -134,10 +134,10 @@ collect_e820:
     cmpw $20, %cx
     jb 4f
     incw e820_count
-    cmpw $128, e820_count
-    jae 2f
     testl %ebx, %ebx
     jz 2f
+    cmpw $128, e820_count
+    jae 4f
     addw $24, %di
     jmp 1b
 2:
@@ -183,6 +183,13 @@ try_vbe_mode:
     ret
 
 setup_vbe:
+#ifdef JOSH_TEST_VBE_640
+    /* Explicit test-only mode; no fallback can hide a failed matrix case. */
+    movw $0x0142, %cx
+    movw %cx, vbe_selected_mode
+    call try_vbe_mode
+    jc 2f
+#else
     movw $0x0144, %cx
     movw %cx, vbe_selected_mode
     call try_vbe_mode
@@ -195,6 +202,7 @@ setup_vbe:
     movw %cx, vbe_selected_mode
     call try_vbe_mode
     jc 2f
+#endif
 1:
     movw vbe_selected_mode, %bx
     orw $0x4000, %bx
@@ -422,6 +430,7 @@ protected_mode:
     movw %ax, %gs
     movl $0x90000, %esp
     call stage2_pm_main
+    # Only the local raw regression payload returns. EAX is its ABI pointer.
     movl $0x10000, %edx
     jmp *%edx
 
@@ -443,6 +452,7 @@ enter_long_mode:
 
 .code64
 long_mode_entry:
+    cld
     movw $0x10, %ax
     movw %ax, %ds
     movw %ax, %es

@@ -20,11 +20,24 @@ ASFLAGS := -m32 -ffreestanding -fno-pie
 HOST_CFLAGS := -std=c11 -O2 -Wall -Wextra -Werror
 UEFI_CFLAGS := --target=x86_64-pc-win32-coff -std=c11 -ffreestanding -fshort-wchar -mno-red-zone -fno-stack-protector -fno-builtin -Wall -Wextra -Werror -O2 -Iboot -Iboot/core
 
+# Acceptance harness may explicitly pin the reference BIOS ROM.
+QEMU_BIOS ?=
+QEMU_BIOS_ARG = $(if $(strip $(QEMU_BIOS)),-bios "$(QEMU_BIOS)",)
+
 OVMF_CODE ?= $(firstword $(wildcard /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_CODE.fd))
 OVMF_VARS ?= $(firstword $(wildcard /usr/share/OVMF/OVMF_VARS_4M.fd /usr/share/OVMF/OVMF_VARS.fd))
 
 .PHONY: all clean image check run smoke host-tests bridge-image bridge-smoke bridge-config-fail-smoke bridge-rollback-smoke bridge-recovery-smoke uefi uefi-image uefi-smoke uefi-recovery-smoke
 all: image check
+
+.PHONY: FORCE_BUILD_ID
+FORCE_BUILD_ID:
+
+$(BUILD)/build_identity.h: FORCE_BUILD_ID | $(BUILD)
+	@set -e; revision=$$(git rev-parse --verify HEAD 2>/dev/null || printf unknown); \
+	  if ! git diff --quiet HEAD -- 2>/dev/null; then revision="$$revision-dirty"; fi; \
+	  printf '#define JOSH_SOURCE_REVISION "%s"\n' "$$revision" > $@.tmp; \
+	  if ! cmp -s $@.tmp $@; then mv $@.tmp $@; else rm -f $@.tmp; fi
 
 $(BUILD):
 	mkdir -p $(BUILD)
@@ -66,10 +79,10 @@ $(BUILD)/stage1.bin: $(BUILD)/stage1.o
 	$(LD) -m elf_i386 -Ttext 0x7C00 --oformat binary -e _start $< -o $@
 
 $(BUILD)/stage2.o: boot/stage2.S | $(BUILD)
-	$(CC) $(ASFLAGS) -c $< -o $@
+	$(CC) $(ASFLAGS) $(STAGE2_ASFLAGS) -c $< -o $@
 
-$(BUILD)/stage2_pm.o: boot/stage2_pm.c boot/elf64.h boot/protocol.h boot/core/block.h boot/core/partition.h boot/core/fat32.h boot/core/config.h boot/core/health.h | $(BUILD)
-	$(CC) $(CFLAGS) -Iboot -c $< -o $@
+$(BUILD)/stage2_pm.o: boot/stage2_pm.c boot/elf64.h boot/protocol.h boot/core/block.h boot/core/partition.h boot/core/fat32.h boot/core/config.h boot/core/health.h $(BUILD)/build_identity.h | $(BUILD)
+	$(CC) $(CFLAGS) -Iboot -I$(BUILD) -c $< -o $@
 
 $(BUILD)/elf64_pm.o: boot/elf64.c boot/elf64.h | $(BUILD)
 	$(CC) $(CFLAGS) -Iboot -c $< -o $@
@@ -127,9 +140,10 @@ run: all
 	qemu-system-i386 -drive format=raw,file=$(BUILD)/joshbios.img
 
 smoke: all
-	@rm -f $(BUILD)/boot.log; 	  status=0; 	  timeout 10s qemu-system-i386 	    -drive format=raw,file=$(BUILD)/joshbios.img 	    -display none -serial stdio -monitor none -no-reboot 	    > $(BUILD)/boot.log 2>&1 || status=$$?; 	  test $$status -eq 0 -o $$status -eq 124; 	  grep -q JOSHBIOS_BOOTINFO_OK $(BUILD)/boot.log; 	  grep -q JOSHBIOS_BOOT_OK $(BUILD)/boot.log; 	  echo "JoshBIOS QEMU boot smoke test passed."
+	@set -e; rm -f $(BUILD)/boot.log; 	  status=0; 	  timeout 10s qemu-system-i386 	    -drive format=raw,file=$(BUILD)/joshbios.img 	    -display none -serial stdio -monitor none -no-reboot 	    > $(BUILD)/boot.log 2>&1 || status=$$?; 	  test $$status -eq 0 -o $$status -eq 124; 	  grep -q JOSHBOOT_REGRESSION32_HANDOFF $(BUILD)/boot.log; 	  grep -q JOSHBIOS_BOOTINFO_OK $(BUILD)/boot.log; 	  grep -q JOSHBIOS_BOOT_OK $(BUILD)/boot.log; 	  echo "JoshBIOS QEMU boot smoke test passed."
 
 bridge-image: $(BUILD)/stage1.bin $(BUILD)/stage2.bin $(BUILD)/josh-healthctl
+	@stage2_size=$$(wc -c < $(BUILD)/stage2.bin); max=$$(( $(STAGE2_SECTORS) * 512 )); test $$stage2_size -le $$max || { echo "stage2 too large: $$stage2_size > $$max"; exit 1; }
 	@test -f "$(JOSHOS_KERNEL)" || { echo "JoshOS kernel not found: $(JOSHOS_KERNEL)"; exit 1; }
 	@kernel_size=$$(wc -c < "$(JOSHOS_KERNEL)"); max=$$(( $(KERNEL_SECTORS) * 512 )); 	  test $$kernel_size -le $$max || { echo "JoshOS kernel too large for loader buffer: $$kernel_size > $$max"; exit 1; }
 	truncate -s 67108864 $(BRIDGE_IMAGE)
@@ -158,7 +172,7 @@ bridge-image: $(BUILD)/stage1.bin $(BUILD)/stage2.bin $(BUILD)/josh-healthctl
 	@echo "JoshBootloader FAT32 + JoshOS bridge image ready: $(BRIDGE_IMAGE)"
 
 bridge-smoke: bridge-image
-	@rm -f $(BUILD)/bridge.log; 	  status=0; 	  timeout 15s qemu-system-x86_64 	    -machine pc -m 256M 	    -drive format=raw,file=$(BRIDGE_IMAGE) 	    -display none -serial stdio -monitor none -no-reboot 	    > $(BUILD)/bridge.log 2>&1 || status=$$?; 	  test $$status -eq 0 -o $$status -eq 124; 	  grep -q JOSHBOOT_CPU_LONG_MODE_OK $(BUILD)/bridge.log; 	  grep -q JOSHBOOT_PARTITION_OK $(BUILD)/bridge.log; 	  grep -q JOSHBOOT_FAT32_OK $(BUILD)/bridge.log; 	  grep -q JOSHBOOT_CONFIG_OK $(BUILD)/bridge.log; 	  grep -q JOSHBOOT_KERNEL_PATH_OK $(BUILD)/bridge.log; 	  grep -q JOSHBOOT_KERNEL_FILE_LOADED $(BUILD)/bridge.log; 	  grep -q JOSHBOOT_ELF64_DETECTED $(BUILD)/bridge.log; 	  grep -q JOSHBOOT_HANDOFF_READY $(BUILD)/bridge.log; 	  grep -q JOSHOS_KERNEL_ENTERED $(BUILD)/bridge.log; 	  grep -q JOSHOS_BOOT_ADAPTER_OK $(BUILD)/bridge.log; 	  grep -q JOSHOS_RSDP_OK $(BUILD)/bridge.log; 	  grep -q JOSHOS_SMBIOS_OK $(BUILD)/bridge.log; 	  grep -q JOSHOS_CMDLINE_OK $(BUILD)/bridge.log; 	  grep -q JOSHOS_PAGING_OWNED_OK $(BUILD)/bridge.log; 	  grep -q JOSHOS_BOOT_OK $(BUILD)/bridge.log; 	  echo "JoshBootloader FAT32 -> JoshOS QEMU bridge smoke test passed."
+	@set -e; rm -f $(BUILD)/bridge.log; 	  status=0; 	  timeout 15s qemu-system-x86_64 	    -machine pc -m 256M -nic user,model=e1000 $(QEMU_BIOS_ARG) 	    -drive format=raw,file=$(BRIDGE_IMAGE) 	    -display none -serial stdio -monitor none -no-reboot 	    > $(BUILD)/bridge.log 2>&1 || status=$$?; 	  test $$status -eq 0 -o $$status -eq 124; 	  grep -q JOSHBOOT_CPU_LONG_MODE_OK $(BUILD)/bridge.log; 	  grep -q JOSHBOOT_PARTITION_OK $(BUILD)/bridge.log; 	  grep -q JOSHBOOT_FAT32_OK $(BUILD)/bridge.log; 	  grep -q JOSHBOOT_CONFIG_OK $(BUILD)/bridge.log; 	  grep -q JOSHBOOT_KERNEL_PATH_OK $(BUILD)/bridge.log; 	  grep -q JOSHBOOT_KERNEL_FILE_LOADED $(BUILD)/bridge.log; 	  grep -q JOSHBOOT_ELF64_DETECTED $(BUILD)/bridge.log; 	  grep -q JOSHBOOT_HANDOFF_READY $(BUILD)/bridge.log; 	  grep -q JOSHOS_KERNEL_ENTERED $(BUILD)/bridge.log; 	  grep -q JOSHOS_BOOT_ADAPTER_OK $(BUILD)/bridge.log; 	  grep -q JOSHOS_RSDP_OK $(BUILD)/bridge.log; 	  grep -q JOSHOS_SMBIOS_OK $(BUILD)/bridge.log; 	  grep -q JOSHOS_CMDLINE_OK $(BUILD)/bridge.log; 	  grep -q JOSHOS_PAGING_OWNED_OK $(BUILD)/bridge.log; 	  grep -q JOSHOS_BOOT_OK $(BUILD)/bridge.log; 	  echo "JoshBootloader FAT32 -> JoshOS QEMU bridge smoke test passed."
 
 bridge-config-fail-smoke: bridge-image
 	cp $(BRIDGE_IMAGE) $(BAD_CONFIG_IMAGE)
@@ -170,17 +184,17 @@ bridge-config-fail-smoke: bridge-image
 		'name=Josh OS' \
 		'kernel=/boot/josh/kernel.elf' > $(BUILD)/BAD.CFG
 	mcopy -o -i "$(BAD_CONFIG_IMAGE)@@1048576" $(BUILD)/BAD.CFG ::/BOOT/JOSH/BOOT.CFG
-	@rm -f $(BUILD)/bad-config.log; \
+	@set -e; rm -f $(BUILD)/bad-config.log; \
 	  status=0; \
 	  timeout 10s qemu-system-x86_64 \
-	    -machine pc -m 256M \
+	    -machine pc -m 256M -nic user,model=e1000 $(QEMU_BIOS_ARG) \
 	    -drive format=raw,file=$(BAD_CONFIG_IMAGE) \
 	    -display none -serial stdio -monitor none -no-reboot \
 	    > $(BUILD)/bad-config.log 2>&1 || status=$$?; \
 	  test $$status -eq 0 -o $$status -eq 124; \
 	  grep -q JOSHBOOT_ERROR_CONFIG_PARSE $(BUILD)/bad-config.log; \
 	  grep -q JOSHBOOT_ERROR_FILESYSTEM_LOAD $(BUILD)/bad-config.log; \
-	  ! grep -q JOSHOS_BOOT_OK $(BUILD)/bad-config.log; \
+	  if grep -q JOSHOS_BOOT_OK $(BUILD)/bad-config.log; then exit 1; fi; \
 	  echo "JoshBootloader malformed-config QEMU smoke test passed."
 
 bridge-rollback-smoke: bridge-image $(BUILD)/josh-healthctl
@@ -193,7 +207,7 @@ bridge-rollback-smoke: bridge-image $(BUILD)/josh-healthctl
 	    log="$(BUILD)/rollback-$$attempt.log"; \
 	    status=0; \
 	    timeout 15s qemu-system-x86_64 \
-	      -machine pc -m 256M \
+	      -machine pc -m 256M -nic user,model=e1000 $(QEMU_BIOS_ARG) \
 	      -drive format=raw,file=$(ROLLBACK_IMAGE) \
 	      -display none -serial stdio -monitor none -no-reboot \
 	      > "$$log" 2>&1 || status=$$?; \
@@ -202,9 +216,9 @@ bridge-rollback-smoke: bridge-image $(BUILD)/josh-healthctl
 	    grep -q JOSHBOOT_SLOT_CURRENT "$$log"; \
 	    grep -q JOSHOS_BOOT_OK "$$log"; \
 	  done
-	@status=0; \
+	@set -e; status=0; \
 	  timeout 15s qemu-system-x86_64 \
-	    -machine pc -m 256M \
+	    -machine pc -m 256M -nic user,model=e1000 $(QEMU_BIOS_ARG) \
 	    -drive format=raw,file=$(ROLLBACK_IMAGE) \
 	    -display none -serial stdio -monitor none -no-reboot \
 	    > $(BUILD)/rollback-4.log 2>&1 || status=$$?; \
@@ -222,10 +236,10 @@ bridge-recovery-smoke: bridge-image
 	cp $(BRIDGE_IMAGE) $(RECOVERY_IMAGE)
 	mdel -i "$(RECOVERY_IMAGE)@@1048576" ::/BOOT/JOSH/KERNEL.ELF
 	mdel -i "$(RECOVERY_IMAGE)@@1048576" ::/BOOT/JOSH/KRNLPREV.ELF
-	@rm -f $(BUILD)/recovery.log; \
+	@set -e; rm -f $(BUILD)/recovery.log; \
 	  status=0; \
 	  timeout 15s qemu-system-x86_64 \
-	    -machine pc -m 256M \
+	    -machine pc -m 256M -nic user,model=e1000 $(QEMU_BIOS_ARG) \
 	    -drive format=raw,file=$(RECOVERY_IMAGE) \
 	    -display none -serial stdio -monitor none -no-reboot \
 	    > $(BUILD)/recovery.log 2>&1 || status=$$?; \
@@ -237,8 +251,8 @@ bridge-recovery-smoke: bridge-image
 	  grep -q JOSHOS_BOOT_OK $(BUILD)/recovery.log; \
 	  echo "JoshBootloader recovery-kernel fallback smoke test passed."
 
-$(BUILD)/uefi_main.obj: boot/uefi/main.c boot/uefi/efi.h boot/elf64.h boot/protocol.h boot/core/config.h boot/core/health.h | $(BUILD)
-	$(UEFI_CC) $(UEFI_CFLAGS) -c $< -o $@
+$(BUILD)/uefi_main.obj: boot/uefi/main.c boot/uefi/efi.h boot/elf64.h boot/protocol.h boot/core/config.h boot/core/health.h $(BUILD)/build_identity.h | $(BUILD)
+	$(UEFI_CC) $(UEFI_CFLAGS) -I$(BUILD) -c $< -o $@
 
 $(BUILD)/uefi_handoff.obj: boot/uefi/handoff.S | $(BUILD)
 	$(UEFI_CC) --target=x86_64-pc-win32-coff -ffreestanding -mno-red-zone -c $< -o $@
@@ -259,7 +273,7 @@ uefi: $(BUILD)/BOOTX64.EFI
 	@file $(BUILD)/BOOTX64.EFI | grep -q 'for EFI (application)'
 	@echo "JoshUEFI application OK: $(BUILD)/BOOTX64.EFI"
 
-$(BUILD)/joshuefi.img: $(BUILD)/BOOTX64.EFI
+$(BUILD)/joshuefi.img: $(BUILD)/BOOTX64.EFI $(JOSHOS_KERNEL)
 	@test -f "$(JOSHOS_KERNEL)" || { echo "JoshOS kernel not found: $(JOSHOS_KERNEL)"; exit 1; }
 	truncate -s 67108864 $@
 	mformat -i $@ -F ::
@@ -290,10 +304,10 @@ uefi-smoke: uefi-image
 	@test -n "$(OVMF_CODE)" || { echo "OVMF code image not found"; exit 1; }
 	@test -n "$(OVMF_VARS)" || { echo "OVMF vars image not found"; exit 1; }
 	@cp "$(OVMF_VARS)" $(BUILD)/OVMF_VARS.fd
-	@rm -f $(BUILD)/uefi.log; \
+	@set -e; rm -f $(BUILD)/uefi.log; \
 	  status=0; \
 	  timeout 20s qemu-system-x86_64 \
-	    -machine q35 -m 256M \
+	    -machine q35 -m 256M -nic user,model=e1000 \
 	    -drive if=pflash,format=raw,readonly=on,file="$(OVMF_CODE)" \
 	    -drive if=pflash,format=raw,file=$(BUILD)/OVMF_VARS.fd \
 	    -drive format=raw,file=$(BUILD)/joshuefi.img \
@@ -321,10 +335,10 @@ uefi-recovery-smoke: uefi-image
 	mdel -i $(UEFI_RECOVERY_IMAGE) ::/EFI/JOSH/KERNEL.ELF
 	mdel -i $(UEFI_RECOVERY_IMAGE) ::/EFI/JOSH/KRNLPREV.ELF
 	@cp "$(OVMF_VARS)" $(BUILD)/OVMF_RECOVERY_VARS.fd
-	@rm -f $(BUILD)/uefi-recovery.log; \
+	@set -e; rm -f $(BUILD)/uefi-recovery.log; \
 	  status=0; \
 	  timeout 20s qemu-system-x86_64 \
-	    -machine q35 -m 256M \
+	    -machine q35 -m 256M -nic user,model=e1000 \
 	    -drive if=pflash,format=raw,readonly=on,file="$(OVMF_CODE)" \
 	    -drive if=pflash,format=raw,file=$(BUILD)/OVMF_RECOVERY_VARS.fd \
 	    -drive format=raw,file=$(UEFI_RECOVERY_IMAGE) \

@@ -42,7 +42,7 @@ canonical JoshOS x86-64 kernel
 
 The small local JoshBIOS kernel remains as an unpartitioned regression payload.
 
-UEFI scaffold today:
+UEFI path (current implementation):
 
 UEFI / QEMU OVMF
         ↓
@@ -50,7 +50,9 @@ EFI/BOOT/BOOTX64.EFI
         ↓
 Josh-owned x86-64 UEFI entry
         ↓
-serial proof: JOSHUEFI_ENTRY_OK
+GOP + memory map + ELF64 + ExitBootServices
+        ↓
+Josh Boot Protocol ABI 0.1 → canonical JoshOS kernel
 
 canonical Josh OS native path:
 
@@ -69,7 +71,7 @@ JoshBootloader
 canonical Josh OS x86-64 kernel
 ```
 
-The convergence point should be a **versioned boot ABI** rather than copying kernels between repositories. JoshBootloader will need ELF64/x86-64 loading plus a hand-off containing the memory map, framebuffer, firmware data and other boot information expected by the canonical Josh OS kernel.
+The convergence point is the **[frozen experimental Josh Boot Protocol ABI 0.1](https://github.com/joshuaparris-max/JoshOS/blob/main/docs/BOOT_ABI.md)**, not a copied kernel. JoshBIOS owns the producer and firmware; JoshOS owns the canonical wire specification and consumer. See [producer ABI and responsibilities](docs/BOOT_ABI.md).
 
 ## Detailed roadmaps
 
@@ -103,7 +105,7 @@ PC reset
 
 No GRUB and no Linux kernel are involved in this native legacy-BIOS path. CI now proves the filesystem-backed JoshBootloader path reaches the canonical JoshOS kernel's `JOSHOS_BOOT_OK` marker in QEMU. The tiny local kernel remains only as a regression payload.
 
-The UEFI path is now **tested scaffolding**, not a kernel boot path: CI builds a real x86-64 PE32+ `BOOTX64.EFI`, places it at the standard removable-media path on a FAT image, boots it under QEMU/OVMF, and requires the `JOSHUEFI_ENTRY_OK` serial marker. It does **not** yet discover GOP, capture the UEFI memory map, call `ExitBootServices`, load ELF64, construct the full Josh Boot Protocol, or enter JoshOS.
+The UEFI path now builds and boots an x86-64 EFI application, discovers GOP and the UEFI memory map, loads ELF64, constructs ABI 0.1, exits boot services and transfers to the canonical kernel. [UEFI and recovery smoke steps passed](https://github.com/Parris-Tech-Services/JoshBIOS/actions/runs/50580925785). Full conformance and physical hardware verification are not yet claimed.
 
 ## Build
 
