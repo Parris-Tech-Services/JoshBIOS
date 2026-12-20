@@ -1,5 +1,12 @@
 CONFIG_BOARD_EMULATION_QEMU_X86_I440FX=y
 CONFIG_PAYLOAD_SEABIOS=y
 CONFIG_SEABIOS_STABLE=y
+# The JoshBootloader boot menu waits on BIOS INT 1Ah ticks. In this coreboot
+# + SeaBIOS payload configuration the i8259 timer IRQ is not delivered, so the
+# menu never times out (the serial log stops at SeaBIOS jumping to 7c00).
+# SeaBIOS's own Kconfig recommends this for boards that hang at the boot menu;
+# without hardware IRQs it polls the PIT and still advances the INT 1Ah tick
+# counter, and keyboard input falls back to polling.
+# CONFIG_SEABIOS_HARDWARE_IRQ is not set
 CONFIG_CONSOLE_SERIAL=y
 CONFIG_DEFAULT_CONSOLE_LOGLEVEL_8=y
