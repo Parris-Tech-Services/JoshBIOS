@@ -370,7 +370,10 @@ UEFI evidence (20 December 2026): `make uefi-smoke`, `uefi-recovery-smoke` and
 `uefi-invalid-smoke` exercise OVMF boot, missing kernels, recovery fallback,
 malformed config, corrupt-current-kernel fallback and all-corrupt kernels in
 [CI run 50593009404](https://github.com/Parris-Tech-Services/JoshBIOS/actions/runs/50593009404).
-The multiple RAM-size and framebuffer-size matrix is not yet exercised.
+Multiple RAM sizes (128 and 512 MiB) and a distinct 640x480 VBE mode are
+exercised on the legacy path by `tests/phase1_legacy_matrix.py`, using an
+isolated test-only stage2 build. The UEFI adapter is currently exercised at
+256 MiB with the default OVMF GOP; a multi-size UEFI matrix remains open.
 
 ## Integration contract
 
