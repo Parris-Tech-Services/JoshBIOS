@@ -27,7 +27,7 @@ QEMU_BIOS_ARG = $(if $(strip $(QEMU_BIOS)),-bios "$(QEMU_BIOS)",)
 OVMF_CODE ?= $(firstword $(wildcard /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_CODE.fd))
 OVMF_VARS ?= $(firstword $(wildcard /usr/share/OVMF/OVMF_VARS_4M.fd /usr/share/OVMF/OVMF_VARS.fd))
 
-.PHONY: all clean image check run smoke host-tests bridge-image bridge-smoke bridge-config-fail-smoke bridge-rollback-smoke bridge-recovery-smoke uefi uefi-image uefi-smoke uefi-recovery-smoke
+.PHONY: all clean image check run smoke host-tests bridge-image bridge-smoke bridge-config-fail-smoke bridge-rollback-smoke bridge-recovery-smoke uefi uefi-image uefi-smoke uefi-invalid-smoke uefi-recovery-smoke
 all: image check
 
 .PHONY: FORCE_BUILD_ID
@@ -325,6 +325,10 @@ uefi-smoke: uefi-image
 	  grep -q JOSHUEFI_HANDOFF_READY $(BUILD)/uefi.log; \
 	  grep -q JOSHOS_KERNEL_ENTERED $(BUILD)/uefi.log; \
 	  grep -q JOSHOS_BOOT_ADAPTER_OK $(BUILD)/uefi.log; \
+	  grep -q JOSHOS_RSDP_OK $(BUILD)/uefi.log; \
+	  grep -q JOSHOS_SMBIOS_OK $(BUILD)/uefi.log; \
+	  grep -q JOSHOS_CMDLINE_OK $(BUILD)/uefi.log; \
+	  grep -q JOSHOS_PAGING_OWNED_OK $(BUILD)/uefi.log; \
 	  grep -q JOSHOS_BOOT_OK $(BUILD)/uefi.log; \
 	  echo "JoshUEFI -> JoshOS OVMF boot smoke test passed."
 
@@ -351,6 +355,60 @@ uefi-recovery-smoke: uefi-image
 	  grep -q JOSHOS_BOOT_ADAPTER_OK $(BUILD)/uefi-recovery.log; \
 	  grep -q JOSHOS_BOOT_OK $(BUILD)/uefi-recovery.log; \
 	  echo "JoshUEFI recovery-kernel fallback smoke test passed."
+
+uefi-invalid-smoke: uefi-image
+	@test -n "$(OVMF_CODE)" || { echo "OVMF code image not found"; exit 1; }
+	@test -n "$(OVMF_VARS)" || { echo "OVMF vars image not found"; exit 1; }
+	@set -e; \
+	  cp $(BUILD)/joshuefi.img $(BUILD)/joshuefi-invalid-config.img; \
+	  printf '%s\n' 'version=99' 'default=josh' 'timeout=3' 'entry=josh' 'name=Josh OS' 'kernel=/EFI/JOSH/KERNEL.ELF' > $(BUILD)/UEFI-BAD.CFG; \
+	  mcopy -o -i $(BUILD)/joshuefi-invalid-config.img $(BUILD)/UEFI-BAD.CFG ::/EFI/JOSH/BOOT.CFG; \
+	  cp "$(OVMF_VARS)" $(BUILD)/OVMF_INVALID_CONFIG_VARS.fd; \
+	  status=0; \
+	  timeout 20s qemu-system-x86_64 \
+	    -machine q35 -m 256M -nic user,model=e1000 \
+	    -drive if=pflash,format=raw,readonly=on,file="$(OVMF_CODE)" \
+	    -drive if=pflash,format=raw,file=$(BUILD)/OVMF_INVALID_CONFIG_VARS.fd \
+	    -drive format=raw,file=$(BUILD)/joshuefi-invalid-config.img \
+	    -display none -serial stdio -monitor none -no-reboot \
+	    > $(BUILD)/uefi-invalid-config.log 2>&1 || status=$$?; \
+	  test $$status -eq 0 -o $$status -eq 124; \
+	  grep -q JOSHUEFI_ERROR_FILESYSTEM $(BUILD)/uefi-invalid-config.log; \
+	  if grep -q JOSHOS_BOOT_OK $(BUILD)/uefi-invalid-config.log; then exit 1; fi; \
+	  cp $(BUILD)/joshuefi.img $(BUILD)/joshuefi-corrupt-kernel.img; \
+	  printf '%s\n' 'not an ELF64 kernel' > $(BUILD)/CORRUPT.ELF; \
+	  mcopy -o -i $(BUILD)/joshuefi-corrupt-kernel.img $(BUILD)/CORRUPT.ELF ::/EFI/JOSH/KERNEL.ELF; \
+	  cp "$(OVMF_VARS)" $(BUILD)/OVMF_CORRUPT_KERNEL_VARS.fd; \
+	  status=0; \
+	  timeout 20s qemu-system-x86_64 \
+	    -machine q35 -m 256M -nic user,model=e1000 \
+	    -drive if=pflash,format=raw,readonly=on,file="$(OVMF_CODE)" \
+	    -drive if=pflash,format=raw,file=$(BUILD)/OVMF_CORRUPT_KERNEL_VARS.fd \
+	    -drive format=raw,file=$(BUILD)/joshuefi-corrupt-kernel.img \
+	    -display none -serial stdio -monitor none -no-reboot \
+	    > $(BUILD)/uefi-corrupt-kernel.log 2>&1 || status=$$?; \
+	  test $$status -eq 0 -o $$status -eq 124; \
+	  grep -q JOSHUEFI_REJECT_ELF64 $(BUILD)/uefi-corrupt-kernel.log; \
+	  grep -q JOSHUEFI_FALLBACK_PREVIOUS $(BUILD)/uefi-corrupt-kernel.log; \
+	  grep -q JOSHUEFI_SLOT_PREVIOUS $(BUILD)/uefi-corrupt-kernel.log; \
+	  grep -q JOSHOS_BOOT_OK $(BUILD)/uefi-corrupt-kernel.log; \
+	  cp $(BUILD)/joshuefi.img $(BUILD)/joshuefi-corrupt-all.img; \
+	  mcopy -o -i $(BUILD)/joshuefi-corrupt-all.img $(BUILD)/CORRUPT.ELF ::/EFI/JOSH/KRNLPREV.ELF; \
+	  mcopy -o -i $(BUILD)/joshuefi-corrupt-all.img $(BUILD)/CORRUPT.ELF ::/EFI/JOSH/RECOVERY.ELF; \
+	  cp "$(OVMF_VARS)" $(BUILD)/OVMF_CORRUPT_ALL_VARS.fd; \
+	  status=0; \
+	  timeout 20s qemu-system-x86_64 \
+	    -machine q35 -m 256M -nic user,model=e1000 \
+	    -drive if=pflash,format=raw,readonly=on,file="$(OVMF_CODE)" \
+	    -drive if=pflash,format=raw,file=$(BUILD)/OVMF_CORRUPT_ALL_VARS.fd \
+	    -drive format=raw,file=$(BUILD)/joshuefi-corrupt-all.img \
+	    -display none -serial stdio -monitor none -no-reboot \
+	    > $(BUILD)/uefi-corrupt-all.log 2>&1 || status=$$?; \
+	  test $$status -eq 0 -o $$status -eq 124; \
+	  grep -q JOSHUEFI_REJECT_ELF64 $(BUILD)/uefi-corrupt-all.log; \
+	  grep -q JOSHUEFI_ERROR_KERNEL_CANDIDATES $(BUILD)/uefi-corrupt-all.log; \
+	  if grep -q JOSHOS_BOOT_OK $(BUILD)/uefi-corrupt-all.log; then exit 1; fi; \
+	  echo "JoshUEFI invalid-config and corrupt-kernel fixture tests passed."
 
 clean:
 	rm -rf $(BUILD)

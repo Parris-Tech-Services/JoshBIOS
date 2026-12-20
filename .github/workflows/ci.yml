@@ -69,6 +69,9 @@ jobs:
       - name: UEFI recovery fallback smoke test
         run: make uefi-recovery-smoke
 
+      - name: UEFI invalid-image fixture tests
+        run: make uefi-invalid-smoke
+
       - name: Show image layout and boot evidence
         run: |
           file build/stage1.bin build/stage2.bin build/kernel.elf build/joshbios.img build/joshbios-joshos.img build/BOOTX64.EFI build/joshuefi.img
@@ -77,6 +80,9 @@ jobs:
           cat build/boot.log
           cat build/uefi.log
           cat build/uefi-recovery.log
+          cat build/uefi-invalid-config.log
+          cat build/uefi-corrupt-kernel.log
+          cat build/uefi-corrupt-all.log
 
       - name: Record checksums
         run: |
@@ -114,7 +120,11 @@ jobs:
             build/BOOTX64.EFI.sha256
             build/joshuefi.img
             build/joshuefi.img.sha256
+            build/uefi.log
             build/uefi-recovery.log
+            build/uefi-invalid-config.log
+            build/uefi-corrupt-kernel.log
+            build/uefi-corrupt-all.log
           if-no-files-found: error
           retention-days: 3
 
