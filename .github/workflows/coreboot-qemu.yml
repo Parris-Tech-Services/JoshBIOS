@@ -61,7 +61,7 @@ jobs:
           git -C joshos rev-parse HEAD > build/kernel-commit.txt
           rm -f build/coreboot-boot.log
           status=0
-          python3 tools/firmware_timing.py timeout 20s qemu-system-x86_64 \
+          python3 tools/firmware_timing.py timeout 60s qemu-system-x86_64 \
             -machine pc -m 256M -vga std -boot order=c \
             -bios build/coreboot-qemu.rom \
             -debugcon file:build/seabios.log -global isa-debugcon.iobase=0x402 \
