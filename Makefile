@@ -392,7 +392,7 @@ uefi-invalid-smoke: uefi-image
 	  grep -q JOSHUEFI_FALLBACK_PREVIOUS $(BUILD)/uefi-corrupt-kernel.log; \
 	  grep -q JOSHUEFI_SLOT_PREVIOUS $(BUILD)/uefi-corrupt-kernel.log; \
 	  grep -q JOSHOS_BOOT_OK $(BUILD)/uefi-corrupt-kernel.log; \
-	  cp $(BUILD)/joshuefi.img $(BUILD)/joshuefi-corrupt-all.img; \
+	  cp $(BUILD)/joshuefi-corrupt-kernel.img $(BUILD)/joshuefi-corrupt-all.img; \
 	  mcopy -o -i $(BUILD)/joshuefi-corrupt-all.img $(BUILD)/CORRUPT.ELF ::/EFI/JOSH/KRNLPREV.ELF; \
 	  mcopy -o -i $(BUILD)/joshuefi-corrupt-all.img $(BUILD)/CORRUPT.ELF ::/EFI/JOSH/RECOVERY.ELF; \
 	  cp "$(OVMF_VARS)" $(BUILD)/OVMF_CORRUPT_ALL_VARS.fd; \
