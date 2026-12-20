@@ -50,6 +50,56 @@ jobs:
           path: ${{ env.COREBOOT_ARCHIVE_CACHE }}
           key: coreboot-archives-v1-${{ env.COREBOOT_REV }}
 
+      - name: Calculate exact firmware build input fingerprint
+        id: firmware-key
+        env:
+          FIRMWARE_INPUTS: ${{ hashFiles('firmware/coreboot/**', 'tools/coreboot_rom_cache.py', '.github/workflows/coreboot-qemu.yml') }}
+        run: |
+          set -euo pipefail
+          test -n "$FIRMWARE_INPUTS"
+          mkdir -p build
+          {
+            printf '%s\n' "$COREBOOT_REV" "$FIRMWARE_INPUTS" "${ImageOS:-unknown}" "${ImageVersion:-unknown}"
+            uname -m
+            dpkg-query -W -f='${Package}=${Version}\n' | LC_ALL=C sort
+            sha256sum /usr/share/seabios/vgabios-stdvga.bin
+          } > build/coreboot-build-inputs.txt
+          digest=$(sha256sum build/coreboot-build-inputs.txt | cut -d' ' -f1)
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Test firmware reuse validation
+        run: python3 tests/test_coreboot_rom_cache.py
+
+      # Only a successful main build publishes a cache. PRs may read an
+      # exact match, never publish a verified cache. Manual and main
+      # builds always rebuild the ROM and compiler from pinned source.
+      - name: Restore previously verified ROM for unchanged firmware
+        if: github.event_name == 'pull_request'
+        id: rom-cache
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        with:
+          path: build/coreboot-verified-cache
+          key: coreboot-verified-rom-v1-${{ steps.firmware-key.outputs.digest }}
+
+      - name: Validate reusable ROM or choose fresh build
+        id: rom
+        env:
+          FIRMWARE_KEY: ${{ steps.firmware-key.outputs.digest }}
+          CACHE_HIT: ${{ steps.rom-cache.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          if [ "$CACHE_HIT" = true ] && python3 tools/coreboot_rom_cache.py restore --build build --key "$FIRMWARE_KEY"; then
+            echo 'reuse=true' >> "$GITHUB_OUTPUT"
+            # Retain the original upstream chipset prerequisite check, against
+            # a fresh checkout of the exact pinned upstream source.
+            git clone --filter=blob:none --no-checkout https://github.com/coreboot/coreboot.git build/coreboot-src
+            git -C build/coreboot-src checkout --detach "$COREBOOT_REV"
+          else
+            echo 'reuse=false' >> "$GITHUB_OUTPUT"
+            rm -f build/coreboot-qemu.rom build/coreboot-qemu.rom.sha256 build/coreboot-cbfs.txt build/vga-optionrom.sha256
+          fi
+
       - name: Build canonical JoshOS kernel
         run: make -C joshos kernel
 
@@ -57,20 +107,21 @@ jobs:
         run: make bridge-image
 
       - name: Build pinned coreboot QEMU firmware
+        if: steps.rom.outputs.reuse != 'true'
         run: |
           set -o pipefail
           mkdir -p build
           bash firmware/coreboot/build-qemu.sh 2>&1 | tee build/coreboot-build.log
 
       - name: Retain checksum-validated source archives
-        if: success() && steps.source-cache.outputs.cache-hit != 'true'
+        if: success() && steps.rom.outputs.reuse != 'true' && steps.source-cache.outputs.cache-hit != 'true'
         continue-on-error: true
         run: |
           mkdir -p "$COREBOOT_ARCHIVE_CACHE"
           find build/coreboot-src/util/crossgcc/tarballs -maxdepth 1 -type f -name '*.tar.*' -exec cp -t "$COREBOOT_ARCHIVE_CACHE" -- {} +
 
       - name: Save upstream source archives
-        if: success() && steps.source-cache.outputs.cache-hit != 'true'
+        if: success() && steps.rom.outputs.reuse != 'true' && steps.source-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         continue-on-error: true
         with:
@@ -171,6 +222,20 @@ jobs:
             JOSHBOOT_HEALTH_ROLLBACK_PREVIOUS JOSHBOOT_SLOT_PREVIOUS JOSHOS_BOOT_OK
           echo "coreboot failure and recovery fixtures passed."
 
+      - name: Stage fresh verified firmware for future PRs
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          FIRMWARE_KEY: ${{ steps.firmware-key.outputs.digest }}
+        run: python3 tools/coreboot_rom_cache.py stage --build build --key "$FIRMWARE_KEY" --source "$GITHUB_SHA" --run "$GITHUB_RUN_ID"
+
+      - name: Save verified main firmware ROM
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: build/coreboot-verified-cache
+          key: coreboot-verified-rom-v1-${{ steps.firmware-key.outputs.digest }}
+
       - name: Upload virtual firmware evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -181,6 +246,8 @@ jobs:
             build/coreboot-qemu.rom.sha256
             build/coreboot-boot.log
             build/coreboot-build.log
+            build/coreboot-build-inputs.txt
+            build/coreboot-cache-provenance.json
             build/coreboot-cbfs.txt
             build/vga-optionrom.sha256
             build/kernel-commit.txt
