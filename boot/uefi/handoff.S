@@ -4,6 +4,7 @@
 josh_uefi_handoff:
     # Microsoft x64 ABI: rcx=root, rdx=stack, r8=entry, r9=boot info.
     cli
+    cld
     movq %rcx, %cr3
     movq %rdx, %rsp
     xorq %rbp, %rbp
