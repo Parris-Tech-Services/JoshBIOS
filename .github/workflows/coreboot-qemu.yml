@@ -2,20 +2,7 @@ name: Coreboot QEMU Integration
 
 on:
   workflow_dispatch:
-  pull_request:
-    branches: [main]
-    paths:
-      - '.github/workflows/coreboot-qemu.yml'
-      - 'firmware/coreboot/**'
-      - 'tools/firmware_timing.py'
-      - 'tests/test_firmware_timing.py'
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/coreboot-qemu.yml'
-      - 'firmware/coreboot/**'
-      - 'tools/firmware_timing.py'
-      - 'tests/test_firmware_timing.py'
+  workflow_call:
 
 concurrency:
   group: coreboot-qemu-${{ github.ref }}
@@ -34,6 +21,8 @@ jobs:
     steps:
       - name: Checkout JoshBIOS
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Checkout canonical JoshOS kernel
         uses: actions/checkout@v5

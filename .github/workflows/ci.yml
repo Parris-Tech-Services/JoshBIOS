@@ -117,3 +117,9 @@ jobs:
             build/uefi-recovery.log
           if-no-files-found: error
           retention-days: 3
+
+  coreboot-integration:
+    # The regular PR/push workflow explicitly runs the virtual firmware lane.
+    # Manual legacy CI stays fast; manual Coreboot QEMU Integration remains available.
+    if: github.event_name != 'workflow_dispatch'
+    uses: ./.github/workflows/coreboot-qemu.yml
