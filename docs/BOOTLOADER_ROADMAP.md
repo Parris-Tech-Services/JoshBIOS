@@ -46,7 +46,7 @@ Keep it as:
 - minimal loader smoke target;
 - fallback way to isolate bootloader bugs from kernel bugs.
 
-Rename/document it clearly as a **test payload**, never the canonical Josh kernel.
+Rename/document it clearly as a **test payload**, never the canonical Josh kernel. The raw unpartitioned regression path returns its historical 16-byte v1 record in EAX and does not require long mode. Native boot always uses the partitioned FAT32 path and ABI 0.1. CI requires JOSHBOOT_REGRESSION32_HANDOFF plus the local payload's boot-info and boot-success markers.
 
 ---
 

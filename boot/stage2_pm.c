@@ -741,36 +741,62 @@ int stage2_pm_main(void) {
     serial_init();
     serial_write("JOSHBOOT_SOURCE=" JOSH_SOURCE_REVISION "\n");
 
+    /* The unpartitioned, raw 32-bit regression payload is not JoshOS.
+     * Restore its distinct historical ABI without reading the native staging
+     * buffer or requiring an x86-64 CPU. EAX retains the returned pointer. */
+    if (!filesystem_boot) {
+        const unsigned char *payload = (const unsigned char *)0x10000u;
+        if (payload[0] == 0x7f && payload[1] == 'E' &&
+            payload[2] == 'L' && payload[3] == 'F') {
+            serial_write("JOSHBOOT_ERROR_FIXED_EXTENT_ELF\n");
+            for (;;) __asm__ volatile ("cli; hlt");
+        }
+        typedef struct __attribute__((packed)) {
+            unsigned int magic;
+            unsigned short version;
+            unsigned short size;
+            unsigned char boot_drive;
+            unsigned char firmware_type;
+            unsigned short flags;
+            unsigned int reserved;
+        } LocalRegressionBootInfo;
+        _Static_assert(sizeof(LocalRegressionBootInfo) == 16, "local regression ABI");
+        LocalRegressionBootInfo *legacy = (LocalRegressionBootInfo *)BOOTINFO_ADDR;
+        memzero(legacy, sizeof(*legacy));
+        legacy->magic = 0x48534f4au;
+        legacy->version = 1;
+        legacy->size = sizeof(*legacy);
+        legacy->boot_drive = boot_drive;
+        legacy->firmware_type = 1;
+        serial_write("JOSHBOOT_REGRESSION32_HANDOFF\n");
+        return BOOTINFO_ADDR;
+    }
+
     if (!cpu_has_long_mode()) {
         serial_write("JOSHBOOT_ERROR_CPU_LONG_MODE\n");
         for (;;) __asm__ volatile ("cli; hlt");
     }
     serial_write("JOSHBOOT_CPU_LONG_MODE_OK\n");
 
-    if (filesystem_boot && !staging_range_is_usable()) {
+    if (!staging_range_is_usable()) {
         serial_write("JOSHBOOT_ERROR_STAGING_MEMORY\n");
         for (;;) __asm__ volatile ("cli; hlt");
     }
 
+    /* Partitioned disks must always load the configured FAT32 file. A
+     * coincidental ELF signature in RAM must never bypass boot policy. */
+    serial_write("JOSHBOOT_FS_LOAD_BEGIN\n");
+    if (load_kernel_file(&image_bytes, &boot_config) != 0) {
+        serial_write("JOSHBOOT_ERROR_FILESYSTEM_LOAD\n");
+        for (;;) __asm__ volatile ("cli; hlt");
+    }
+
+    active_config = &boot_config;
+
     if (image[0] != 0x7f || image[1] != 'E' ||
         image[2] != 'L' || image[3] != 'F') {
-        if (!filesystem_boot) {
-            return 0;
-        }
-
-        serial_write("JOSHBOOT_FS_LOAD_BEGIN\n");
-        if (load_kernel_file(&image_bytes, &boot_config) != 0) {
-            serial_write("JOSHBOOT_ERROR_FILESYSTEM_LOAD\n");
-            for (;;) __asm__ volatile ("cli; hlt");
-        }
-
-        active_config = &boot_config;
-
-        if (image[0] != 0x7f || image[1] != 'E' ||
-            image[2] != 'L' || image[3] != 'F') {
-            serial_write("JOSHBOOT_ERROR_KERNEL_NOT_ELF\n");
-            for (;;) __asm__ volatile ("cli; hlt");
-        }
+        serial_write("JOSHBOOT_ERROR_KERNEL_NOT_ELF\n");
+        for (;;) __asm__ volatile ("cli; hlt");
     }
 
     serial_write("JOSHBOOT_ELF64_DETECTED\n");

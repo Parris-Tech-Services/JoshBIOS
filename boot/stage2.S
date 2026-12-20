@@ -430,6 +430,7 @@ protected_mode:
     movw %ax, %gs
     movl $0x90000, %esp
     call stage2_pm_main
+    # Only the local raw regression payload returns. EAX is its ABI pointer.
     movl $0x10000, %edx
     jmp *%edx
 
