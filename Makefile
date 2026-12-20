@@ -30,9 +30,9 @@ all: image check
 FORCE_BUILD_ID:
 
 $(BUILD)/build_identity.h: FORCE_BUILD_ID | $(BUILD)
-	@set -e; revision=$(git rev-parse --verify HEAD 2>/dev/null || printf unknown); \
-	  if ! git diff --quiet HEAD -- 2>/dev/null; then revision="$revision-dirty"; fi; \
-	  printf '#define JOSH_SOURCE_REVISION "%s"\n' "$revision" > $@.tmp; \
+	@set -e; revision=$$(git rev-parse --verify HEAD 2>/dev/null || printf unknown); \
+	  if ! git diff --quiet HEAD -- 2>/dev/null; then revision="$$revision-dirty"; fi; \
+	  printf '#define JOSH_SOURCE_REVISION "%s"\n' "$$revision" > $@.tmp; \
 	  if ! cmp -s $@.tmp $@; then mv $@.tmp $@; else rm -f $@.tmp; fi
 
 $(BUILD):
