@@ -66,7 +66,7 @@ Goals:
 - [ ] **TASK-00876** establish reproducible firmware build container/toolchain;
 - [x] **TASK-00877** boot a JoshFirmware/JoshBIOS payload under a supported virtual firmware environment — [coreboot QEMU CI](https://github.com/Parris-Tech-Services/JoshBIOS/actions/runs/50586562016);
 - [x] **TASK-00878** serial console from earliest practical stage — [coreboot boot log](https://github.com/Parris-Tech-Services/JoshBIOS/actions/runs/50586562016/artifacts/17349883454);
-- [ ] **TASK-00879** deterministic build metadata;
+- [x] **TASK-00879** deterministic build metadata — two independent CI runs produced the same coreboot ROM SHA-256: [run 50586562016](https://github.com/Parris-Tech-Services/JoshBIOS/actions/runs/50586562016), [run 50587964001](https://github.com/Parris-Tech-Services/JoshBIOS/actions/runs/50587964001);
 - [x] **TASK-00880** CI launches firmware → JoshBootloader → test payload — [coreboot QEMU CI](https://github.com/Parris-Tech-Services/JoshBIOS/actions/runs/50586562016);
 
   VERIFIED 20 December 2026. The pinned coreboot build boots SeaBIOS, then
@@ -378,13 +378,15 @@ Optimise expensive stages without removing diagnostics.
 
 Virtual CI should verify:
 
-- reproducible build;
-- image size/layout constraints;
-- firmware boots in QEMU;
-- serial milestones appear;
-- bootloader is found;
-- kernel hand-off occurs;
-- failure/recovery fixtures behave as expected.
+- [x] reproducible build — two independent runs produced a byte-identical coreboot ROM SHA-256 (`f85f223d…f2d5`): [run 50586562016](https://github.com/Parris-Tech-Services/JoshBIOS/actions/runs/50586562016), [run 50587964001](https://github.com/Parris-Tech-Services/JoshBIOS/actions/runs/50587964001);
+- [ ] image size/layout constraints;
+- [x] firmware boots in QEMU — [coreboot QEMU CI](https://github.com/Parris-Tech-Services/JoshBIOS/actions/runs/50586562016);
+- [x] serial milestones appear — ordered markers in [run 50586562016](https://github.com/Parris-Tech-Services/JoshBIOS/actions/runs/50586562016);
+- [x] bootloader is found — `JOSHBOOT_PARTITION_OK` / `JOSHBOOT_FAT32_OK`;
+- [x] kernel hand-off occurs — `JOSHOS_BOOT_OK`;
+- [x] failure/recovery fixtures behave as expected — malformed-config rejection, previous-to-recovery fallback and persistent rollback in [run 50590855266](https://github.com/Parris-Tech-Services/JoshBIOS/actions/runs/50590855266).
+
+Reproducibility is currently demonstrated within the shared GitHub runner image. A pinned build container/toolchain (P26.01) and explicit image size/layout checks remain open.
 
 Physical firmware CI can later use a sacrificial test machine with remotely controlled power and serial capture, but only after the virtual path is mature.
 
