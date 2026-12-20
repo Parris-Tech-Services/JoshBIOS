@@ -98,6 +98,62 @@ jobs:
           test "$status" -eq 0
           echo "coreboot -> SeaBIOS -> JoshBootloader -> JoshOS smoke test passed."
 
+      - name: Boot coreboot failure and recovery fixtures
+        run: |
+          set -euo pipefail
+          make bridge-config-fail-smoke bridge-recovery-smoke
+
+          run_coreboot_fixture() {
+            local name="$1"
+            local image="$2"
+            local timeout_s="$3"
+            shift 3
+            local log="build/coreboot-fixture-${name}.log"
+            rm -f "$log"
+            local status=0
+            timeout "${timeout_s}s" qemu-system-x86_64 \
+              -machine pc -m 256M -vga std -boot order=c \
+              -bios build/coreboot-qemu.rom \
+              -debugcon "file:build/seabios-fixture-${name}.log" \
+              -global isa-debugcon.iobase=0x402 \
+              -drive if=ide,index=0,format=raw,file="${image}" \
+              -display none -serial stdio -monitor none -no-reboot \
+              >"$log" 2>&1 || status=$?
+            test "$status" -eq 0 -o "$status" -eq 124
+            local marker
+            for marker in "$@"; do
+              if ! grep -q "$marker" "$log"; then
+                echo "coreboot fixture $name: missing $marker" >&2
+                cat "$log" >&2
+                return 1
+              fi
+            done
+            echo "coreboot fixture $name passed"
+          }
+
+          run_coreboot_fixture config-fail build/joshbios-bad-config.img 30 \
+            JOSHBOOT_ERROR_CONFIG_PARSE JOSHBOOT_ERROR_FILESYSTEM_LOAD
+          if grep -q JOSHOS_BOOT_OK build/coreboot-fixture-config-fail.log; then
+            echo "malformed config unexpectedly booted the kernel" >&2
+            exit 1
+          fi
+
+          run_coreboot_fixture recovery build/joshbios-recovery.img 30 \
+            JOSHBOOT_FALLBACK_PREVIOUS JOSHBOOT_FALLBACK_RECOVERY \
+            JOSHBOOT_SLOT_RECOVERY JOSHOS_BOOT_OK
+
+          cp build/joshbios-joshos.img build/joshbios-rollback-coreboot.img
+          ./build/josh-healthctl init build/joshbios-rollback-coreboot.img >/dev/null
+          ./build/josh-healthctl good build/joshbios-rollback-coreboot.img previous >/dev/null
+          ./build/josh-healthctl pending build/joshbios-rollback-coreboot.img current >/dev/null
+          for attempt in 1 2 3; do
+            run_coreboot_fixture "rollback-${attempt}" build/joshbios-rollback-coreboot.img 30 \
+              JOSHBOOT_SLOT_CURRENT JOSHOS_BOOT_OK
+          done
+          run_coreboot_fixture rollback-4 build/joshbios-rollback-coreboot.img 30 \
+            JOSHBOOT_HEALTH_ROLLBACK_PREVIOUS JOSHBOOT_SLOT_PREVIOUS JOSHOS_BOOT_OK
+          echo "coreboot failure and recovery fixtures passed."
+
       - name: Upload virtual firmware evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -113,5 +169,9 @@ jobs:
             build/kernel-commit.txt
             build/seabios.log
             build/firmware-timings.json
+            build/coreboot-fixture-*.log
+            build/seabios-fixture-*.log
+            build/bad-config.log
+            build/recovery.log
           if-no-files-found: error
           retention-days: 3
