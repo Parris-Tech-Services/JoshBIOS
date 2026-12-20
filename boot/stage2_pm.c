@@ -6,6 +6,7 @@
 #include "core/fat32.h"
 #include "core/config.h"
 #include "core/health.h"
+#include "core/sha256.h"
 
 #define KERNEL_IMAGE_ADDR 0x01000000u
 #define KERNEL_IMAGE_BYTES (4u * 1024u * 1024u)
@@ -146,6 +147,16 @@ static void serial_hex32(unsigned int value) {
         text[i] = "0123456789abcdef"[(value >> ((7u - i) * 4u)) & 15u];
     text[8] = '\0';
     serial_write(text);
+}
+
+static void serial_hex_bytes(const unsigned char *data, unsigned int length) {
+    for (unsigned int i = 0; i < length; ++i) {
+        char text[3];
+        text[0] = "0123456789abcdef"[data[i] >> 4];
+        text[1] = "0123456789abcdef"[data[i] & 15u];
+        text[2] = '\0';
+        serial_write(text);
+    }
 }
 
 static void memzero(void *destination, unsigned int length) {
@@ -792,6 +803,14 @@ int stage2_pm_main(void) {
     }
 
     active_config = &boot_config;
+
+    {
+        unsigned char digest[32];
+        josh_sha256(image, image_bytes, digest);
+        serial_write("JOSHBOOT_KERNEL_SHA256=");
+        serial_hex_bytes(digest, 32u);
+        serial_write("\n");
+    }
 
     if (image[0] != 0x7f || image[1] != 'E' ||
         image[2] != 'L' || image[3] != 'F') {

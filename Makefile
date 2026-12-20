@@ -60,12 +60,16 @@ $(BUILD)/test_firmware_update: tests/test_firmware_update.c firmware/update.h fi
 $(BUILD)/josh-healthctl: tools/josh-healthctl.c boot/core/health.h boot/core/health.c | $(BUILD)
 	$(HOSTCC) $(HOST_CFLAGS) -Iboot/core tools/josh-healthctl.c boot/core/health.c -o $@
 
-host-tests: $(BUILD)/test_elf64 $(BUILD)/test_boot_storage $(BUILD)/test_boot_config $(BUILD)/test_boot_health $(BUILD)/test_firmware_update
+$(BUILD)/test_sha256: tests/test_sha256.c boot/core/sha256.c boot/core/sha256.h | $(BUILD)
+	$(HOSTCC) $(HOST_CFLAGS) -Iboot tests/test_sha256.c boot/core/sha256.c -o $@
+
+host-tests: $(BUILD)/test_elf64 $(BUILD)/test_boot_storage $(BUILD)/test_boot_config $(BUILD)/test_boot_health $(BUILD)/test_firmware_update $(BUILD)/test_sha256
 	$(BUILD)/test_elf64
 	$(BUILD)/test_boot_storage
 	$(BUILD)/test_boot_config
 	$(BUILD)/test_boot_health
 	$(BUILD)/test_firmware_update
+	$(BUILD)/test_sha256
 	$(PYTHON) tests/test_compaq610_preflight.py
 	$(PYTHON) tests/test_compaq610_port_input.py
 	$(PYTHON) tests/test_compaq610_spi_safety.py
@@ -81,7 +85,7 @@ $(BUILD)/stage1.bin: $(BUILD)/stage1.o
 $(BUILD)/stage2.o: boot/stage2.S | $(BUILD)
 	$(CC) $(ASFLAGS) $(STAGE2_ASFLAGS) -c $< -o $@
 
-$(BUILD)/stage2_pm.o: boot/stage2_pm.c boot/elf64.h boot/protocol.h boot/core/block.h boot/core/partition.h boot/core/fat32.h boot/core/config.h boot/core/health.h $(BUILD)/build_identity.h | $(BUILD)
+$(BUILD)/stage2_pm.o: boot/stage2_pm.c boot/elf64.h boot/protocol.h boot/core/block.h boot/core/partition.h boot/core/fat32.h boot/core/config.h boot/core/health.h boot/core/sha256.h $(BUILD)/build_identity.h | $(BUILD)
 	$(CC) $(CFLAGS) -Iboot -I$(BUILD) -c $< -o $@
 
 $(BUILD)/elf64_pm.o: boot/elf64.c boot/elf64.h | $(BUILD)
@@ -99,13 +103,16 @@ $(BUILD)/config_pm.o: boot/core/config.c boot/core/config.h | $(BUILD)
 $(BUILD)/health_pm.o: boot/core/health.c boot/core/health.h | $(BUILD)
 	$(CC) $(CFLAGS) -Iboot/core -c $< -o $@
 
+$(BUILD)/sha256_pm.o: boot/core/sha256.c boot/core/sha256.h | $(BUILD)
+	$(CC) $(CFLAGS) -Iboot/core -c $< -o $@
+
 $(BUILD)/runtime32.o: boot/runtime32.c | $(BUILD)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(BUILD)/bios_block.o: boot/bios_block.S | $(BUILD)
 	$(CC) $(ASFLAGS) -c $< -o $@
 
-$(BUILD)/stage2.bin: $(BUILD)/stage2.o $(BUILD)/stage2_pm.o $(BUILD)/elf64_pm.o $(BUILD)/partition_pm.o $(BUILD)/fat32_pm.o $(BUILD)/config_pm.o $(BUILD)/health_pm.o $(BUILD)/runtime32.o $(BUILD)/bios_block.o
+$(BUILD)/stage2.bin: $(BUILD)/stage2.o $(BUILD)/stage2_pm.o $(BUILD)/elf64_pm.o $(BUILD)/partition_pm.o $(BUILD)/fat32_pm.o $(BUILD)/config_pm.o $(BUILD)/health_pm.o $(BUILD)/sha256_pm.o $(BUILD)/runtime32.o $(BUILD)/bios_block.o
 	$(LD) -m elf_i386 -Ttext 0x8000 --oformat binary -e _start $^ -o $@
 
 $(BUILD)/entry.o: kernel/entry.S | $(BUILD)
@@ -172,7 +179,7 @@ bridge-image: $(BUILD)/stage1.bin $(BUILD)/stage2.bin $(BUILD)/josh-healthctl
 	@echo "JoshBootloader FAT32 + JoshOS bridge image ready: $(BRIDGE_IMAGE)"
 
 bridge-smoke: bridge-image
-	@set -e; rm -f $(BUILD)/bridge.log; 	  status=0; 	  timeout 15s qemu-system-x86_64 	    -machine pc -m 256M -nic user,model=e1000 $(QEMU_BIOS_ARG) 	    -drive format=raw,file=$(BRIDGE_IMAGE) 	    -display none -serial stdio -monitor none -no-reboot 	    > $(BUILD)/bridge.log 2>&1 || status=$$?; 	  test $$status -eq 0 -o $$status -eq 124; 	  grep -q JOSHBOOT_CPU_LONG_MODE_OK $(BUILD)/bridge.log; 	  grep -q JOSHBOOT_PARTITION_OK $(BUILD)/bridge.log; 	  grep -q JOSHBOOT_FAT32_OK $(BUILD)/bridge.log; 	  grep -q JOSHBOOT_CONFIG_OK $(BUILD)/bridge.log; 	  grep -q JOSHBOOT_KERNEL_PATH_OK $(BUILD)/bridge.log; 	  grep -q JOSHBOOT_KERNEL_FILE_LOADED $(BUILD)/bridge.log; 	  grep -q JOSHBOOT_ELF64_DETECTED $(BUILD)/bridge.log; 	  grep -q JOSHBOOT_HANDOFF_READY $(BUILD)/bridge.log; 	  grep -q JOSHOS_KERNEL_ENTERED $(BUILD)/bridge.log; 	  grep -q JOSHOS_BOOT_ADAPTER_OK $(BUILD)/bridge.log; 	  grep -q JOSHOS_RSDP_OK $(BUILD)/bridge.log; 	  grep -q JOSHOS_SMBIOS_OK $(BUILD)/bridge.log; 	  grep -q JOSHOS_CMDLINE_OK $(BUILD)/bridge.log; 	  grep -q JOSHOS_PAGING_OWNED_OK $(BUILD)/bridge.log; 	  grep -q JOSHOS_BOOT_OK $(BUILD)/bridge.log; 	  echo "JoshBootloader FAT32 -> JoshOS QEMU bridge smoke test passed."
+	@set -e; rm -f $(BUILD)/bridge.log; 	  status=0; 	  timeout 15s qemu-system-x86_64 	    -machine pc -m 256M -nic user,model=e1000 $(QEMU_BIOS_ARG) 	    -drive format=raw,file=$(BRIDGE_IMAGE) 	    -display none -serial stdio -monitor none -no-reboot 	    > $(BUILD)/bridge.log 2>&1 || status=$$?; 	  test $$status -eq 0 -o $$status -eq 124; 	  grep -q JOSHBOOT_CPU_LONG_MODE_OK $(BUILD)/bridge.log; 	  grep -q JOSHBOOT_PARTITION_OK $(BUILD)/bridge.log; 	  grep -q JOSHBOOT_FAT32_OK $(BUILD)/bridge.log; 	  grep -q JOSHBOOT_CONFIG_OK $(BUILD)/bridge.log; 	  grep -q JOSHBOOT_KERNEL_PATH_OK $(BUILD)/bridge.log; 	  grep -q JOSHBOOT_KERNEL_FILE_LOADED $(BUILD)/bridge.log; expected=$$(sha256sum "$(JOSHOS_KERNEL)" | awk '{print $$1}'); grep -q "JOSHBOOT_KERNEL_SHA256=$$expected" $(BUILD)/bridge.log; 	  grep -q JOSHBOOT_ELF64_DETECTED $(BUILD)/bridge.log; 	  grep -q JOSHBOOT_HANDOFF_READY $(BUILD)/bridge.log; 	  grep -q JOSHOS_KERNEL_ENTERED $(BUILD)/bridge.log; 	  grep -q JOSHOS_BOOT_ADAPTER_OK $(BUILD)/bridge.log; 	  grep -q JOSHOS_RSDP_OK $(BUILD)/bridge.log; 	  grep -q JOSHOS_SMBIOS_OK $(BUILD)/bridge.log; 	  grep -q JOSHOS_CMDLINE_OK $(BUILD)/bridge.log; 	  grep -q JOSHOS_PAGING_OWNED_OK $(BUILD)/bridge.log; 	  grep -q JOSHOS_BOOT_OK $(BUILD)/bridge.log; 	  echo "JoshBootloader FAT32 -> JoshOS QEMU bridge smoke test passed."
 
 bridge-config-fail-smoke: bridge-image
 	cp $(BRIDGE_IMAGE) $(BAD_CONFIG_IMAGE)
@@ -251,7 +258,7 @@ bridge-recovery-smoke: bridge-image
 	  grep -q JOSHOS_BOOT_OK $(BUILD)/recovery.log; \
 	  echo "JoshBootloader recovery-kernel fallback smoke test passed."
 
-$(BUILD)/uefi_main.obj: boot/uefi/main.c boot/uefi/efi.h boot/elf64.h boot/protocol.h boot/core/config.h boot/core/health.h $(BUILD)/build_identity.h | $(BUILD)
+$(BUILD)/uefi_main.obj: boot/uefi/main.c boot/uefi/efi.h boot/elf64.h boot/protocol.h boot/core/config.h boot/core/health.h boot/core/sha256.h $(BUILD)/build_identity.h | $(BUILD)
 	$(UEFI_CC) $(UEFI_CFLAGS) -I$(BUILD) -c $< -o $@
 
 $(BUILD)/uefi_handoff.obj: boot/uefi/handoff.S | $(BUILD)
@@ -266,7 +273,10 @@ $(BUILD)/uefi_config.obj: boot/core/config.c boot/core/config.h | $(BUILD)
 $(BUILD)/uefi_health.obj: boot/core/health.c boot/core/health.h | $(BUILD)
 	$(UEFI_CC) $(UEFI_CFLAGS) -c $< -o $@
 
-$(BUILD)/BOOTX64.EFI: $(BUILD)/uefi_main.obj $(BUILD)/uefi_handoff.obj $(BUILD)/uefi_elf64.obj $(BUILD)/uefi_config.obj $(BUILD)/uefi_health.obj
+$(BUILD)/uefi_sha256.obj: boot/core/sha256.c boot/core/sha256.h | $(BUILD)
+	$(UEFI_CC) $(UEFI_CFLAGS) -c $< -o $@
+
+$(BUILD)/BOOTX64.EFI: $(BUILD)/uefi_main.obj $(BUILD)/uefi_handoff.obj $(BUILD)/uefi_elf64.obj $(BUILD)/uefi_config.obj $(BUILD)/uefi_health.obj $(BUILD)/uefi_sha256.obj
 	$(UEFI_LD) /subsystem:efi_application /entry:efi_main /nodefaultlib /out:$@ $^
 
 uefi: $(BUILD)/BOOTX64.EFI
@@ -318,6 +328,8 @@ uefi-smoke: uefi-image
 	  grep -q JOSHUEFI_CONFIG_OK $(BUILD)/uefi.log; \
 	  grep -q JOSHUEFI_SLOT_CURRENT $(BUILD)/uefi.log; \
 	  grep -q JOSHUEFI_KERNEL_FILE_LOADED $(BUILD)/uefi.log; \
+	  expected=$$(sha256sum "$(JOSHOS_KERNEL)" | awk '{print $$1}'); \
+	  grep -q "JOSHUEFI_KERNEL_SHA256=$$expected" $(BUILD)/uefi.log; \
 	  grep -q JOSHUEFI_ELF64_LOADED $(BUILD)/uefi.log; \
 	  grep -q JOSHUEFI_GOP_OK $(BUILD)/uefi.log; \
 	  grep -q JOSHUEFI_MEMORY_MAP_OK $(BUILD)/uefi.log; \
