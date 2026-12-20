@@ -4,6 +4,7 @@
 #include "../protocol.h"
 #include "../core/config.h"
 #include "../core/health.h"
+#include "../core/sha256.h"
 
 #define COM1_BASE 0x3f8u
 #define KERNEL_VIRT_FLOOR UINT64_C(0xffffffff80000000)
@@ -43,6 +44,7 @@ static inline void out8(uint16_t p,uint8_t v){__asm__ volatile("outb %0,%1"::"a"
 static inline uint8_t in8(uint16_t p){uint8_t v;__asm__ volatile("inb %1,%0":"=a"(v):"Nd"(p));return v;}
 static void serial_init(void){out8(COM1_BASE+1,0);out8(COM1_BASE+3,0x80);out8(COM1_BASE,1);out8(COM1_BASE+1,0);out8(COM1_BASE+3,3);out8(COM1_BASE+2,0xc7);out8(COM1_BASE+4,0x0b);}
 static void serial_write(const char*s){while(s&&*s){while((in8(COM1_BASE+5)&0x20u)==0){}out8(COM1_BASE,(uint8_t)*s++);}}
+static void serial_hex_bytes(const uint8_t*d,uint32_t n){static const char h[]="0123456789abcdef";for(uint32_t i=0;i<n;++i){char c[3]={h[d[i]>>4],h[d[i]&15u],0};serial_write(c);}}
 static void memzero(void*d,uint64_t n){uint8_t*p=d;while(n--)*p++=0;}
 static void memcopy(void*d,const void*s,uint64_t n){uint8_t*x=d;const uint8_t*y=s;while(n--)*x++=*y++;}
 static uint32_t text_length(const char*s,uint32_t lim){uint32_t n=0;while(s&&n<lim&&s[n])++n;return n;}
@@ -160,6 +162,11 @@ static EFI_STATUS load_files(EFI_HANDLE image,EFI_SYSTEM_TABLE*st,josh_boot_conf
                         *kernel=candidate_image;*kernel_size=candidate_size;
                         root->Close(root);
                         serial_write("JOSHUEFI_KERNEL_FILE_LOADED\r\n");
+                        uint8_t digest[32];
+                        josh_sha256(candidate_image,candidate_size,digest);
+                        serial_write("JOSHUEFI_KERNEL_SHA256=");
+                        serial_hex_bytes(digest,32u);
+                        serial_write("\r\n");
                         return EFI_SUCCESS;
                     }
                     if(elf_status==JOSH_ELF64_ERR_RELOCATION_MODEL)serial_write("JOSHUEFI_REJECT_RELOCATION_MODEL\r\n");
