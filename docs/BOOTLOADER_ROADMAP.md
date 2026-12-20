@@ -94,6 +94,10 @@ Must correctly:
 
 Add host-side parser tests and malformed-image fixtures.
 
+The supported executable model is fixed-address, fully linked x86-64 ET_EXEC. Reject ET_DYN (including static PIE), ET_REL, PT_DYNAMIC, PT_INTERP, and allocated REL/RELA/RELR sections; sectionless executable images and nonallocated relocation/debug records remain valid. No dynamic linker, interpreter, load bias or runtime relocations are implemented. Validate table bounds before reading section/program headers. Legacy BIOS validates the full destination against usable E820 memory and prohibits overlap with the staged ELF before copying any segment. A rejected candidate may select only another configured, validated fallback; if none exists, halt without handoff.
+
+The Phase 1 acceptance matrix runs real mutated ELF candidates inside disposable FAT32 disks, with required rejection/fallback markers and no handoff on exhausted candidates. It also tests multiple RAM sizes and a distinct 640x480 VBE mode using an isolated test-only stage2 build. The normal firmware mode-selection policy is unchanged.
+
 ---
 
 # B3 — x86-64 hand-off

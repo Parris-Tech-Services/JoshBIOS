@@ -5,14 +5,14 @@ on:
     paths:
       - 'boot/**'
       - 'Makefile'
-      - 'tests/test_make_smoke_recipes.py'
+      - 'tests/**'
       - '.github/workflows/boot-abi.yml'
   push:
     branches: [main]
     paths:
       - 'boot/**'
       - 'Makefile'
-      - 'tests/test_make_smoke_recipes.py'
+      - 'tests/**'
       - '.github/workflows/boot-abi.yml'
   workflow_dispatch:
 
@@ -31,8 +31,7 @@ jobs:
         uses: actions/checkout@v5
         with:
           repository: joshuaparris-max/JoshOS
-          # Initial coordinated PR uses the exact consumer candidate; main uses main.
-          ref: ${{ github.event_name == 'pull_request' && github.head_ref == 'boot/phase0-producer-conformance' && 'e25a79031667fe021e476e64f4dee0034f0863a9' || 'main' }}
+          ref: main
           path: joshos
           persist-credentials: false
       - name: Install toolchain
@@ -88,6 +87,8 @@ jobs:
           make bridge-rollback-smoke
           make bridge-recovery-smoke
           make uefi-recovery-smoke
+      - name: Phase 1 legacy integration and relocation rejection matrix
+        run: python3 tests/phase1_legacy_matrix.py --kernel joshos/kernel/bin/kernel --evidence abi-evidence/phase1
       - name: Retain evidence
         if: always()
         uses: actions/upload-artifact@v4
