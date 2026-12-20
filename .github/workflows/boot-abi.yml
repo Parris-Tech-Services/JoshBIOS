@@ -37,12 +37,12 @@ jobs:
       - name: Install toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang lld gcc make qemu-system-x86 ovmf mtools curl git
+          sudo apt-get install -y clang lld gcc make qemu-system-x86 ovmf mtools curl git xorriso
       - name: Check both wire definitions and common fixtures
         run: python3 joshos/kernel/tests/check_boot_wire.py .
       - name: Build one kernel and record provenance
         run: |
-          make -C joshos kernel
+          make -C joshos
           mkdir -p abi-evidence
           git rev-parse HEAD > abi-evidence/loader-source.txt
           git -C joshos rev-parse HEAD > abi-evidence/kernel-source.txt
@@ -54,6 +54,21 @@ jobs:
           echo "QEMU_BIOS=$bios" >> "$GITHUB_ENV"
           sha256sum "$bios" > abi-evidence/bios-firmware.sha256
           dpkg-query -W seabios qemu-system-x86 ovmf > abi-evidence/reference-firmware-packages.txt
+      - name: Preserve independent Limine and local regression paths
+        run: |
+          set -euo pipefail
+          make -C joshos smoke
+          sha256sum -c abi-evidence/kernel.sha256
+          xorriso -osirrox on -indev joshos/JoshOS-0.1-x86_64.iso -extract /boot/kernel abi-evidence/limine-kernel.elf
+          cmp joshos/kernel/bin/kernel abi-evidence/limine-kernel.elf
+          sha256sum abi-evidence/limine-kernel.elf > abi-evidence/limine-kernel.sha256
+          rm abi-evidence/limine-kernel.elf
+          cp joshos/boot.log abi-evidence/limine-bios.log
+          tr -d '\r' < abi-evidence/limine-bios.log > abi-evidence/limine-bios.txt
+          grep -Fx "JOSHOS_KERNEL_SOURCE=$(cat abi-evidence/kernel-source.txt)" abi-evidence/limine-bios.txt
+          grep -Fx JOSHOS_BOOT_LOADER=Limine abi-evidence/limine-bios.txt
+          grep -Fx JOSHOS_BOOT_OK abi-evidence/limine-bios.txt
+          make smoke
       - name: Host and legacy/UEFI boot acceptance
         run: |
           set -euo pipefail
