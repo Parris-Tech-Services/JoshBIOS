@@ -260,12 +260,14 @@ Recovery environment responsibilities belong above the bootloader.
 
 Before enforcing signatures everywhere, build the plumbing:
 
-- [ ] **UN-20261024-025-0271** hash kernel/modules;
-- [ ] **UN-20261024-025-0272** display hashes in diagnostics;
+- [ ] **UN-20261024-025-0271** hash kernel/modules — kernel SHA-256 implemented in both loaders; module hashing awaits module support;
+- [x] **UN-20261024-025-0272** display hashes in diagnostics — `JOSHBOOT_KERNEL_SHA256` / `JOSHUEFI_KERNEL_SHA256` in [run 50594654398](https://github.com/Parris-Tech-Services/JoshBIOS/actions/runs/50594654398); the bridge and OVMF smoke tests compare the digest with `sha256sum` of the kernel;
 - [ ] **UN-20261024-025-0273** optional signature metadata;
 - [ ] **UN-20261024-025-0274** verification result in Josh Boot Protocol;
 - [ ] **UN-20261024-025-0275** development override clearly marked;
 - [ ] **UN-20261024-025-0276** later release-key enforcement.
+
+The validated kernel file is currently hashed with a freestanding SHA-256 implementation in both the legacy and UEFI loaders and the digest is printed in the diagnostics. Signature metadata, module hashing and a verification result in Josh Boot Protocol are not implemented.
 
 Never silently boot an image that failed a policy-required verification.
 
