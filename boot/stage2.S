@@ -183,6 +183,13 @@ try_vbe_mode:
     ret
 
 setup_vbe:
+#ifdef JOSH_TEST_VBE_MODE
+    /* Explicit test-only mode; no fallback can hide a failed matrix case. */
+    movw $JOSH_TEST_VBE_MODE, %cx
+    movw %cx, vbe_selected_mode
+    call try_vbe_mode
+    jc 2f
+#else
     movw $0x0144, %cx
     movw %cx, vbe_selected_mode
     call try_vbe_mode
@@ -195,6 +202,7 @@ setup_vbe:
     movw %cx, vbe_selected_mode
     call try_vbe_mode
     jc 2f
+#endif
 1:
     movw vbe_selected_mode, %bx
     orw $0x4000, %bx

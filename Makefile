@@ -79,7 +79,7 @@ $(BUILD)/stage1.bin: $(BUILD)/stage1.o
 	$(LD) -m elf_i386 -Ttext 0x7C00 --oformat binary -e _start $< -o $@
 
 $(BUILD)/stage2.o: boot/stage2.S | $(BUILD)
-	$(CC) $(ASFLAGS) -c $< -o $@
+	$(CC) $(ASFLAGS) $(STAGE2_ASFLAGS) -c $< -o $@
 
 $(BUILD)/stage2_pm.o: boot/stage2_pm.c boot/elf64.h boot/protocol.h boot/core/block.h boot/core/partition.h boot/core/fat32.h boot/core/config.h boot/core/health.h $(BUILD)/build_identity.h | $(BUILD)
 	$(CC) $(CFLAGS) -Iboot -I$(BUILD) -c $< -o $@
@@ -143,6 +143,7 @@ smoke: all
 	@set -e; rm -f $(BUILD)/boot.log; 	  status=0; 	  timeout 10s qemu-system-i386 	    -drive format=raw,file=$(BUILD)/joshbios.img 	    -display none -serial stdio -monitor none -no-reboot 	    > $(BUILD)/boot.log 2>&1 || status=$$?; 	  test $$status -eq 0 -o $$status -eq 124; 	  grep -q JOSHBIOS_BOOTINFO_OK $(BUILD)/boot.log; 	  grep -q JOSHBIOS_BOOT_OK $(BUILD)/boot.log; 	  echo "JoshBIOS QEMU boot smoke test passed."
 
 bridge-image: $(BUILD)/stage1.bin $(BUILD)/stage2.bin $(BUILD)/josh-healthctl
+	@stage2_size=$$(wc -c < $(BUILD)/stage2.bin); max=$$(( $(STAGE2_SECTORS) * 512 )); test $$stage2_size -le $$max || { echo "stage2 too large: $$stage2_size > $$max"; exit 1; }
 	@test -f "$(JOSHOS_KERNEL)" || { echo "JoshOS kernel not found: $(JOSHOS_KERNEL)"; exit 1; }
 	@kernel_size=$$(wc -c < "$(JOSHOS_KERNEL)"); max=$$(( $(KERNEL_SECTORS) * 512 )); 	  test $$kernel_size -le $$max || { echo "JoshOS kernel too large for loader buffer: $$kernel_size > $$max"; exit 1; }
 	truncate -s 67108864 $(BRIDGE_IMAGE)

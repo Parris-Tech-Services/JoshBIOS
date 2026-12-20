@@ -135,9 +135,64 @@ int main(void) {
 
     make_valid(image);
     ((TestElf64Header *)image)->type = 1;
-    expect("wrong executable type",
+    expect("ET_REL explicitly rejected",
+           josh_elf64_validate(image, sizeof(image), &summary) ==
+               JOSH_ELF64_ERR_RELOCATION_MODEL);
+
+    make_valid(image);
+    ((TestElf64Header *)image)->type = 4;
+    expect("ET_CORE rejected",
            josh_elf64_validate(image, sizeof(image), &summary) ==
                JOSH_ELF64_ERR_TYPE);
+
+    /* ET_EXEC alone does not prove the image is statically linked. Keep
+     * the entry in a valid PT_LOAD while changing another program header. */
+    const unsigned int unsupported_phdrs[] = {2, 3};
+    for (unsigned int i = 0; i < 2; ++i) {
+        make_valid(image);
+        TestElf64ProgramHeader *programs =
+            (TestElf64ProgramHeader *)(image + sizeof(TestElf64Header));
+        programs[1].type = unsupported_phdrs[i];
+        expect("dynamic/interpreter program header rejected",
+               josh_elf64_validate(image, sizeof(image), &summary) ==
+                   JOSH_ELF64_ERR_RELOCATION_MODEL);
+        expect("segment lookup rejects dynamic/interpreter model too",
+               josh_elf64_load_segment(image, sizeof(image), 0, &segment) ==
+                   JOSH_ELF64_ERR_RELOCATION_MODEL);
+    }
+
+    const unsigned int relocation_sections[] = {4, 9, 19};
+    for (unsigned int i = 0; i < 3; ++i) {
+        make_valid(image);
+        TestElf64Header *header = (TestElf64Header *)image;
+        header->shoff = 0x100;
+        header->shentsize = 64;
+        header->shnum = 2;
+        /* ELF64 section 1: sh_type at +4, sh_flags at +8. */
+        unsigned int section_type = relocation_sections[i];
+        unsigned long long section_flags = 2;
+        memcpy(image + 0x140 + 4, &section_type, sizeof(section_type));
+        memcpy(image + 0x140 + 8, &section_flags, sizeof(section_flags));
+        expect("allocated runtime relocation section rejected",
+               josh_elf64_validate(image, sizeof(image), &summary) ==
+                   JOSH_ELF64_ERR_RELOCATION_MODEL);
+        expect("segment lookup rejects allocated relocation section",
+               josh_elf64_load_segment(image, sizeof(image), 0, &segment) ==
+                   JOSH_ELF64_ERR_RELOCATION_MODEL);
+        section_flags = 0;
+        memcpy(image + 0x140 + 8, &section_flags, sizeof(section_flags));
+        expect("nonallocated relocation/debug records accepted",
+               josh_elf64_validate(image, sizeof(image), &summary) ==
+                   JOSH_ELF64_OK);
+    }
+
+    make_valid(image);
+    ((TestElf64Header *)image)->shoff = ~0ULL - 32;
+    ((TestElf64Header *)image)->shentsize = 64;
+    ((TestElf64Header *)image)->shnum = 2;
+    expect("wrapping section header table rejected",
+           josh_elf64_validate(image, sizeof(image), &summary) ==
+               JOSH_ELF64_ERR_SHDR);
 
     make_valid(image);
     ((TestElf64Header *)image)->phnum = 0;
@@ -172,7 +227,7 @@ int main(void) {
            josh_elf64_validate(image, sizeof(TestElf64Header) + 10, &summary) ==
                JOSH_ELF64_ERR_TRUNCATED);
 
-    for (int status = JOSH_ELF64_OK; status <= JOSH_ELF64_ERR_ENTRY; ++status) {
+    for (int status = JOSH_ELF64_OK; status <= JOSH_ELF64_ERR_SHDR; ++status) {
         expect("ELF status string", josh_elf64_status_string((JoshElf64Status)status) != NULL);
     }
     expect("unknown ELF status string", josh_elf64_status_string((JoshElf64Status)999) != NULL);

@@ -24,7 +24,8 @@ typedef enum {
     JOSH_ELF64_ERR_PHDR,
     JOSH_ELF64_ERR_SEGMENT,
     JOSH_ELF64_ERR_OVERLAP,
-    JOSH_ELF64_ERR_ENTRY
+    JOSH_ELF64_ERR_ENTRY,
+    JOSH_ELF64_ERR_SHDR
 } JoshElf64Status;
 
 typedef struct {
